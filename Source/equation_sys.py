@@ -11,9 +11,6 @@
 import numpy as np
 import time
 import logging
-from scipy.sparse import csc_matrix, diags, bmat, eye as speye
-from scipy.sparse.linalg import splu as superlu_factor
-from scipy.sparse.linalg import inv
 from tridiag_cython import tridiag
 
 
@@ -28,6 +25,7 @@ class eqn_sys:
         self.initial_state = time_opts['T Initial']
         self.norm_weighting = np.full(self.n_tot, 1e-3)
         self.target_error = time_opts['Target Error']
+        self.newton_tolerance = time_opts['Newton Tolerance']
         self.linear_setup_rate = time_opts['Maximum Steps Per Jacobian']
         self.end_time = time_opts['Run Time']
         self.fixed_step = time_opts['Fixed Step']
@@ -96,7 +94,7 @@ class eqn_sys:
         self.time_reaction = 0
         self.time_conduction_jac = 0
         self.time_reaction_jac = 0
-        self.factor_superlu_time = 0
+        self.factor_time = 0
         self.solve_linear_time = 0
         self.cond_apply_time = 0
         self.cond_F_time = 0
@@ -108,97 +106,8 @@ class eqn_sys:
         self.setup_count = 0
         self.solve_count = 0
 
-        # Create lhs inverse operator and identity
-        self._lhs_inverse_operator = None
-
-        # Initialize Jacobian
-        ones = np.ones(self.n_tot)
-        diag_ind = np.arange(self.n_tot, dtype=int)
-        T_jac = csc_matrix(diags([ones[1:], ones, ones[:-1]], [-1, 0, 1]))
-
-        if self.reac_man:
-            self._I = csc_matrix(speye(self.n_tot + self.reac_man.n_species*self.reac_man.n_rxn_nodes))
-            R_jac_inds = np.zeros([self.dof_node, self.dof_node, self.n_tot], dtype=int)
-            R_flat_inds = np.arange(self.dof_node*self.dof_node*self.n_tot, dtype=int) + 2*self.n_tot
-            R_jac_all_inds = R_flat_inds.reshape([self.dof_node, self.dof_node, self.n_tot])
-
-            # Assemble full Jacobian
-            R_jac = np.zeros([self.dof_node, self.dof_node, self.n_tot])
-            for i in range(self.reac_man.n_cells):
-                b1, b2 = self.reac_man.cells[i].bounds
-                R_jac[:,:,b1:b2] = 1.0
-                R_jac_inds[:,:,b1:b2] = R_jac_all_inds[:,:,b1:b2]
-            R_jac_inds[0,0,:] = R_jac_all_inds[0,0,:]
-            blocks = []
-            ind_blocks = []
-            for i in range(self.dof_node):
-                row = []
-                ind_row = []
-                for j in range(self.dof_node):
-                    if i == 0 and j == 0:
-                        row.append(T_jac)
-                        T_jac_inds = csc_matrix(diags([
-                            diag_ind[1:],
-                            R_jac_inds[i,j,:],
-                            diag_ind[:-1] + self.n_tot],
-                            [-1, 0, 1], dtype=int))
-                        ind_row.append(T_jac_inds)
-                    elif i == 0:
-                        nodes = np.arange(self.n_tot)
-                        row_i = np.zeros(self.reac_man.n_rxn_nodes)
-                        col_i = np.arange(self.reac_man.n_rxn_nodes)
-                        jac_data = np.zeros(self.reac_man.n_rxn_nodes)
-                        ind_data = np.zeros(self.reac_man.n_rxn_nodes)
-                        for k in range(self.reac_man.n_cells):
-                            b1, b2 = self.reac_man.cells[k].bounds
-                            o1 = self.reac_man.cells[k].offset
-                            o2 = o1 + self.reac_man.cells[k].my_n
-                            row_i[o1:o2] = nodes[b1:b2]
-                            jac_data[o1:o2] = R_jac[i,j,b1:b2]
-                            ind_data[o1:o2] = R_jac_inds[i,j,b1:b2]
-                        row.append(csc_matrix((jac_data, (row_i, col_i)), shape=(self.n_tot, self.reac_man.n_rxn_nodes)))
-                        ind_row.append(csc_matrix((ind_data, (row_i, col_i)), shape=(self.n_tot, self.reac_man.n_rxn_nodes), dtype=int))
-                    elif j == 0:
-                        nodes = np.arange(self.n_tot)
-                        row_i = np.arange(self.reac_man.n_rxn_nodes)
-                        col_i = np.zeros(self.reac_man.n_rxn_nodes)
-                        jac_data = np.zeros(self.reac_man.n_rxn_nodes)
-                        ind_data = np.zeros(self.reac_man.n_rxn_nodes)
-                        for k in range(self.reac_man.n_cells):
-                            b1, b2 = self.reac_man.cells[k].bounds
-                            o1 = self.reac_man.cells[k].offset
-                            o2 = o1 + self.reac_man.cells[k].my_n
-                            col_i[o1:o2] = nodes[b1:b2]
-                            jac_data[o1:o2] = R_jac[i,j,b1:b2]
-                            ind_data[o1:o2] = R_jac_inds[i,j,b1:b2]
-                        row.append(csc_matrix((jac_data, (row_i, col_i)), shape=(self.reac_man.n_rxn_nodes, self.n_tot)))
-                        ind_row.append(csc_matrix((ind_data, (row_i, col_i)), shape=(self.reac_man.n_rxn_nodes, self.n_tot), dtype=int))
-                    else:
-                        nodes = np.arange(self.n_tot)
-                        row_i = np.arange(self.reac_man.n_rxn_nodes)
-                        col_i = np.arange(self.reac_man.n_rxn_nodes)
-                        jac_data = np.zeros(self.reac_man.n_rxn_nodes)
-                        ind_data = np.zeros(self.reac_man.n_rxn_nodes)
-                        for k in range(self.reac_man.n_cells):
-                            b1, b2 = self.reac_man.cells[k].bounds
-                            o1 = self.reac_man.cells[k].offset
-                            o2 = o1 + self.reac_man.cells[k].my_n
-                            jac_data[o1:o2] = R_jac[i,j,b1:b2]
-                            ind_data[o1:o2] = R_jac_inds[i,j,b1:b2]
-                        row.append(csc_matrix((jac_data, (row_i, col_i)), shape=(self.reac_man.n_rxn_nodes, self.reac_man.n_rxn_nodes)))
-                        ind_row.append(csc_matrix((ind_data, (row_i, col_i)), shape=(self.reac_man.n_rxn_nodes, self.reac_man.n_rxn_nodes), dtype=int))
-                blocks.append(row)
-                ind_blocks.append(ind_row)
-            self.jac = bmat(blocks, format='csc')
-            self.ind_jac = bmat(ind_blocks, format='csc')
-        else:
-            self._I = csc_matrix(speye(self.n_tot))
-            self.jac = T_jac
-            self.ind_jac = csc_matrix(diags([
-                diag_ind[1:],
-                diag_ind + 2*self.n_tot,
-                diag_ind[:-1] + self.n_tot],
-                [-1, 0, 1], dtype=int))
+        # Reaction Jacobian (dof_node, dof_node, n_tot) from the last setup
+        self.R_jac = None
 
 
     def print_sys(self):
@@ -288,14 +197,8 @@ class eqn_sys:
         # Assemble conduction terms
         self.setup_conduction_jacobian(t, state)
 
-        # Make flat array to map in to Jacobian for adding species equations
-        t_st = time.time()
-        J_flat = np.zeros(self.n_tot*(2 + self.dof_node**2))
-        J_flat[:self.n_tot] = self.J_l
-        J_flat[self.n_tot:2*self.n_tot] = self.J_u
-
         if self.reac_man:
-            # Assemble RXN Jacobian
+            t_st = time.time()
             R_jac = self.reac_man.jacobian(t, state)
 
             # Convert temperature ODEs to K/s, or zero out if DSC prescribes T
@@ -312,13 +215,8 @@ class eqn_sys:
 
             # Add in conduction contribution to center diagonal
             R_jac[0,0,:] += self.J_c
-
-            # Flatten Jacobian
-            J_flat[2*self.n_tot:] = R_jac.ravel()
-        else:
-            J_flat[2*self.n_tot:] = self.J_c
-        self.jac.data = J_flat[self.ind_jac.data]
-        self.time_reaction_jac += time.time() - t_st
+            self.R_jac = R_jac
+            self.time_reaction_jac += time.time() - t_st
 
 
     def setup_conduction_jacobian(self, t, state):
@@ -352,40 +250,48 @@ class eqn_sys:
         self.bc_time += time.time() - tbc_st
 
 
-    def setup_superlu(self, t, state, prefactor):
+    def setup_schur(self, t, state, prefactor):
+        '''Factor prefactor*J - I by eliminating the species at each
+        reacting node. Species only couple to the temperature and species
+        of their own node, so the Schur complement on temperature keeps the
+        tridiagonal conduction structure.
+        '''
         self.setup_count += 1
         self.full_clean()
 
         self.setup_jacobian(t, state)
 
         t_st = time.time()
-        self._lhs_inverse_operator = superlu_factor(prefactor * self.jac - self._I)
-        self.factor_superlu_time += time.time() - t_st
+        T_idx = self.reac_man.rxn_T_idx
+        self.J_fac_l = prefactor*self.J_l
+        self.J_fac_u = prefactor*self.J_u
+        self.J_fac_c = prefactor*self.R_jac[0,0,:] - 1
+
+        # Per rxn node blocks (n_rxn_nodes, dof_node, dof_node)
+        node_blocks = prefactor*np.ascontiguousarray(np.moveaxis(self.R_jac[:,:,T_idx], 2, 0))
+        species_block = node_blocks[:,1:,1:] - np.eye(self.dof_node - 1)
+        self.T_species_coupling = np.ascontiguousarray(node_blocks[:,:1,1:])
+        species_T_coupling = node_blocks[:,1:,:1]
+        self.species_block_inv = np.linalg.inv(species_block)
+        self.species_block_inv_T_coupling = self.species_block_inv @ species_T_coupling
+        self.J_fac_c[T_idx] -= (self.T_species_coupling @ self.species_block_inv_T_coupling)[:,0,0]
+        self.factor_time += time.time() - t_st
 
 
-    def solve_superlu(self, residual):
+    def solve_schur(self, residual):
         self.solve_count += 1
         t_st = time.time()
-        l_op_solve = self._lhs_inverse_operator.solve(residual)
-        self.solve_linear_time += time.time() - t_st
-        return l_op_solve, 1, True
+        T_idx = self.reac_man.rxn_T_idx
+        n_species = self.dof_node - 1
+        residual_species = residual[self.n_tot:].reshape(n_species, -1).T[:,:,None]
+        species_part = self.species_block_inv @ residual_species
+        residual_T = residual[:self.n_tot].copy()
+        residual_T[T_idx] -= (self.T_species_coupling @ species_part)[:,0,0]
 
-
-    def direct_setup(self, t, state, prefactor):
-        self.setup_count += 1
-        self.full_clean()
-
-        self.setup_jacobian(t, state)
-
-        t_st = time.time()
-        self._lhs_inverse_operator = inv(prefactor * self.jac - self._I)
-        self.factor_superlu_time += time.time() - t_st
-
-
-    def direct_solve(self, residual):
-        self.solve_count += 1
-        t_st = time.time()
-        l_op_solve = self._lhs_inverse_operator.dot(residual)
+        tridiag(self.J_fac_l, self.J_fac_c, self.J_fac_u, residual_T,
+                self.dT, self.cp, self.dp, self.n_tot)
+        d_species = species_part[:,:,0] - self.species_block_inv_T_coupling[:,:,0]*self.dT[T_idx,None]
+        l_op_solve = np.concatenate([self.dT, d_species.T.ravel()])
         self.solve_linear_time += time.time() - t_st
         return l_op_solve, 1, True
 
@@ -524,7 +430,8 @@ class eqn_sys:
         logging.info(f'- Conduction (s)    : {self.time_conduction_jac:0.3f}')
         if self.reac_man:
             logging.info(f'- Reaction (s)      : {self.time_reaction_jac:0.3f}')
-        logging.info(f'- Factor SuperLU (s): {self.factor_superlu_time:0.3f}')
+        if self.reac_man:
+            logging.info(f'- Factor (s)        : {self.factor_time:0.3f}')
         logging.info(f'- Calls             : {self.setup_count}')
 
         logging.info(f'\n  Solve Linear System')
@@ -532,9 +439,4 @@ class eqn_sys:
         logging.info(f'- Calls   : {self.solve_count}')
 
         logging.info('\n  Other')
-        if self.reac_man:
-            slice_time = 0.0
-            for ii in range(self.reac_man.n_cells):
-                slice_time += self.reac_man.cells[ii].slice_time
-            logging.info(f'- Slice (s): {slice_time:0.3f}')
         logging.info(f'- Clean (s): {self.clean_time:0.3f}\n')

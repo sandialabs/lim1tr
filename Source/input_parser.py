@@ -293,6 +293,12 @@ class input_parser:
         else:
             time_dict['Target Error'] = float(time_dict['Target Error'])
 
+        # Weighted residual tolerance of each Newton solve (Spitfire's default if not provided)
+        if 'Newton Tolerance' not in time_dict.keys():
+            time_dict['Newton Tolerance'] = 1e-12
+        else:
+            time_dict['Newton Tolerance'] = float(time_dict['Newton Tolerance'])
+
         # Set Jacobian lag if not provided
         if 'Maximum Steps Per Jacobian' not in time_dict.keys():
             time_dict['Maximum Steps Per Jacobian'] = 20

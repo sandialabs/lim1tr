@@ -19,6 +19,7 @@ other_mock = {'Y Dimension': 1.0,
 
 time_opts_mock = {'Solution Mode': 'Steady',
     'Target Error': 1e-7,
+    'Newton Tolerance': 1e-12,
     'Maximum Steps Per Jacobian': 20,
     'Print Progress': 1,
     'Run Time': 1,
