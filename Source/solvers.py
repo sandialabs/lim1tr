@@ -11,6 +11,7 @@
 import sys
 import time
 import logging
+import numpy as np
 from contextlib import redirect_stdout, nullcontext
 from spitfire import PIController, odesolve
 from spitfire import SimpleNewtonSolver, KennedyCarpenterS6P4Q3
@@ -78,10 +79,19 @@ def transient_solve(eqn_sys, verbose=True):
                      method=method,
                      step_size=step_size,
                      linear_setup_rate=eqn_sys.linear_setup_rate,
+                     maximum_time_step_count=eqn_sys.max_steps,
                      verbose=verbose,
                      log_rate=100,
                      show_solver_stats_in_situ=True)
     solve_time = time.time() - t_st
+
+    # Spitfire leaves unreached output rows zeroed when Max Steps stops the run early
+    n_reached = np.searchsorted(eqn_sys.t, eqn_sys.last_step_time, side='right')
+    if n_reached < eqn_sys.t.shape[0]:
+        logging.warning(f'Max Steps ({eqn_sys.max_steps:g}) reached at t = {eqn_sys.last_step_time:g} s; '
+            'output is truncated there.')
+        eqn_sys.t = eqn_sys.t[:n_reached]
+        q = q[:n_reached]
 
     # LIM1TR timing statistics
     if verbose:

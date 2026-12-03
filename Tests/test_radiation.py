@@ -123,7 +123,7 @@ class rad_tests(unittest.TestCase):
         A_rad = 2*A_c + 2*L_x*(L_y + L_z)
         phi = V*cap_dict['Materials']['A']['rho']*cap_dict['Materials']['A']['cp']
         phi = phi/(cap_dict['Boundary']['Left']['eps']*sig*A_rad)
-        T_i = cap_dict['Time']['T Initial'][0]
+        T_i = time_opts['T Initial'][0]
         T_e = cap_dict['Boundary']['Left']['T']
         dt = cap_dict['Time']['dt']
 

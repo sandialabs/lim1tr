@@ -75,8 +75,7 @@ class bc_manager:
                 bc.apply(eqn_sys, mat_man, t, T)
 
 
-    def post_step(self):
-        for bc in self.boundaries:
-            bc.post_step()
-        for bc in self.nonlinear_boundaries:
-            bc.post_step()
+    def post_step(self, T):
+        for bc in self.boundaries + self.nonlinear_boundaries:
+            if bc.active:
+                bc.post_step(T)
