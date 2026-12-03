@@ -144,11 +144,10 @@ class build_tests(unittest.TestCase):
         # Reference: evaluate each cell on its own with the system it should use
         err_tot = 0.0
         species_all = state[n_tot:].reshape(reac_man.n_species, reac_man.n_rxn_nodes)
-        for k, cell in enumerate(reac_man.cells):
+        for k, ((b1, b2), offset) in enumerate(zip(reac_man.cell_bounds, reac_man.cell_offsets)):
             n_rxn = 2 if k == 1 else 1
             rxn_sys = [rs for rs in reac_man.reaction_systems if rs.n_rxn == n_rxn][0]
-            b1, b2 = cell.bounds
-            o1, o2 = cell.offset, cell.offset + cell.my_n
+            o1, o2 = offset, offset + b2 - b1
             T_ref, species_ref = rxn_sys.evaluate_ode(0, state[b1:b2], np.copy(species_all[:,o1:o2]))
             jac_ref = rxn_sys.evaluate_jacobian(0, state[b1:b2], np.copy(species_all[:,o1:o2]))
             err_tot += np.max(np.abs(RHS_T[b1:b2] - T_ref))/np.max(np.abs(T_ref))

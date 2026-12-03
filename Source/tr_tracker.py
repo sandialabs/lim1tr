@@ -12,10 +12,10 @@ import numpy as np
 
 
 class thermal_runaway_tracker:
-    def __init__(self, n_tot, reaction_cells, t_rate_threshold=0.0):
+    def __init__(self, n_tot, cell_bounds, t_rate_threshold=0.0):
         self.n_tot = n_tot
-        self.reaction_cells = reaction_cells
-        self.n_cells = len(reaction_cells)
+        self.cell_bounds = cell_bounds
+        self.n_cells = len(cell_bounds)
         self.t_rate_threshold = t_rate_threshold
 
         self.node_in_tr = np.zeros(n_tot, dtype=bool)
@@ -35,8 +35,7 @@ class thermal_runaway_tracker:
         self.node_end[end_mask     & (self.node_end   < 0)] = t
         self.node_in_tr[:] = new_in_tr
 
-        for j, cell in enumerate(self.reaction_cells):
-            b1, b2 = cell.bounds
+        for j, (b1, b2) in enumerate(self.cell_bounds):
             new_cell_in_tr = bool(np.any(new_in_tr[b1:b2]))
             if new_cell_in_tr and not self.cell_in_tr[j] and self.cell_onset[j] < 0:
                 self.cell_onset[j] = t

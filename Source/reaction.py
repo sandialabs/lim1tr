@@ -12,7 +12,6 @@ import numpy as np
 import logging
 import reaction_system
 import reaction_system_helper
-import reaction_layer
 from reaction_model_factory import rxn_model_factory
 
 
@@ -76,16 +75,19 @@ class reaction_manager:
         # Get number of cells and set up node key
         self.n_cells = 0
         self.first_node_list = self.first_node_list + [self.n_tot]
-        self.cells = []
+        self.cell_bounds = []
+        self.cell_offsets = []
         self.n_rxn_nodes = 0
         for k in range(len(mat_man.layer_names)):
             if self.mat_name == mat_man.layer_names[k]:
                 self.n_cells += 1
-                self.cells.append(reaction_layer.reaction_layer(self.first_node_list[k:k+2], self.n_rxn_nodes, self.n_tot))
-                self.n_rxn_nodes += self.cells[-1].my_n
+                b1, b2 = self.first_node_list[k], self.first_node_list[k+1]
+                self.cell_bounds.append((b1, b2))
+                self.cell_offsets.append(self.n_rxn_nodes)
+                self.n_rxn_nodes += b2 - b1
 
         # Temperature node index of each rxn node column
-        self.rxn_T_idx = np.concatenate([np.arange(*cell.bounds) for cell in self.cells])
+        self.rxn_T_idx = np.concatenate([np.arange(b1, b2) for b1, b2 in self.cell_bounds])
 
         # Set the initial density state after the number of rxn nodes has been determined
         self.initial_density = np.zeros(self.n_rxn_nodes*self.n_species)
@@ -169,8 +171,9 @@ class reaction_manager:
         self.system_groups = []
         for i in range(len(self.reaction_systems)):
             cols = np.concatenate([
-                np.arange(self.cells[k].offset, self.cells[k].offset + self.cells[k].my_n)
-                for k in range(self.n_cells) if system_index[k] == i])
+                np.arange(offset, offset + b2 - b1)
+                for (b1, b2), offset, k_sys in zip(self.cell_bounds, self.cell_offsets, system_index)
+                if k_sys == i])
             self.system_groups.append((self.reaction_systems[i], self.rxn_T_idx[cols], cols))
 
 
