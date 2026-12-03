@@ -30,25 +30,38 @@ def fd_concentration_derivative(model, species_mat, rel_du=1e-6):
     return fd
 
 
+def make_zcrit():
+    names = ['C6Li', 'EC', 'C6', 'Li2CO3', 'C2H4', 'Inert']
+    material_info = {
+        'Names': names,
+        'Molecular Weights': dict(zip(names, [79.007, 88.062, 72.066, 177.874, 28.054, 1.0])),
+        'rho': 2000.}
+    rxn_info = {
+        'A': 3.2718e+13, 'E': 16236.69493, 'R': 1, 'H': -2287100.,
+        'Reactants': {'C6Li': 2, 'EC': 1},
+        'Products': {'C6': 2, 'Li2CO3': 1, 'C2H4': 1},
+        'BET_C6': 1.1, 'tau_crit': 0.08, 'C_t': 72.5, 'Y_Graphite': 0.1212044831}
+    return reaction_models_included.zcrit(rxn_info, material_info)
+
+
 class reaction_derivative_tests(unittest.TestCase):
     def test_zcrit_derivative_with_li2co3(self):
-        names = ['C6Li', 'EC', 'C6', 'Li2CO3', 'C2H4', 'Inert']
-        material_info = {
-            'Names': names,
-            'Molecular Weights': dict(zip(names, [79.007, 88.062, 72.066, 177.874, 28.054, 1.0])),
-            'rho': 2000.}
-        rxn_info = {
-            'A': 3.2718e+13, 'E': 16236.69493, 'R': 1, 'H': -2287100.,
-            'Reactants': {'C6Li': 2, 'EC': 1},
-            'Products': {'C6': 2, 'Li2CO3': 1, 'C2H4': 1},
-            'BET_C6': 1.1, 'tau_crit': 0.08, 'C_t': 72.5, 'Y_Graphite': 0.1212044831}
-        model = reaction_models_included.zcrit(rxn_info, material_info)
+        model = make_zcrit()
 
         # Nonzero Li2CO3 below the critical thickness
         species_mat = np.array([[200., 100., 50., 5., 1., 1600.]]).T
         analytic = model.concentration_derivative(species_mat)
         fd = fd_concentration_derivative(model, species_mat)
         np.testing.assert_allclose(analytic, fd, rtol=1e-6, atol=1e-12)
+
+
+    def test_zcrit_overflow_raises_value_error(self):
+        model = make_zcrit()
+        # Large negative Li2CO3 makes exp(-C_t*tau) overflow
+        species_mat = np.array([[200., 100., 50., -1e6, 1., 1600.]]).T
+        with self.assertRaisesRegex(ValueError, 'Li2CO3'):
+            model.concentration_function(species_mat)
+        self.assertNotEqual(np.geterr()['over'], 'raise')
 
 
     def test_short_derivative_with_overlapping_names(self):

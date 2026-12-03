@@ -58,6 +58,9 @@ class lim1tr_model:
 
         # Solve system
         if 'Steady' in time_opts['Solution Mode']:
+            for block in ('Events', 'Reactions'):
+                if block in self.parser.cap_dict:
+                    logging.warning(f'Steady solve ignores the {block} block.')
             solvers.steady_solve(eqn_sys)
         else:
             t, q = solvers.transient_solve(eqn_sys, verbose=time_opts['Print Progress'])

@@ -47,6 +47,11 @@ class bc_manager:
         for bc in ext_bcs:
             self.register_bc(bc)
 
+        names = [bc.user_name for bc in self.boundaries + self.nonlinear_boundaries if bc.user_name is not None]
+        duplicates = sorted({name for name in names if names.count(name) > 1})
+        if duplicates:
+            raise ValueError('Boundary condition names must be unique; repeated: {}.'.format(', '.join(duplicates)))
+
 
     def register_bc(self, bc):
         if not bc.is_linear:

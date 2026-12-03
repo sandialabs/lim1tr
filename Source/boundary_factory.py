@@ -61,10 +61,19 @@ def factory(location, params, dx_arr, PA_r, mint_list, L_y=None, L_z=None, x_nod
     # Check for incompatible BC combinations
     check_boundary_compatibility(bc_types, location)
 
+    if location not in ('Left', 'Right', 'External'):
+        raise ValueError(f'Unrecognized boundary location {location}; must be Left, Right, or External.')
+
     # Create individual BC objects
     bc_objects = []
     for param_dict in params:
         bc_type = param_dict['Type'].strip().lower()
+        if 'Temperature Control' in param_dict:
+            if location == 'External':
+                raise ValueError('Temperature Control is only supported on Left and Right boundaries, not External.')
+            if 'Deactivation Time' in param_dict:
+                raise ValueError(f'{location} boundary cannot have both Temperature Control and Deactivation Time.')
+
         if location == 'Left' or location == 'Right':
             boundaries = end_boundaries
             required_params = end_params
@@ -117,7 +126,7 @@ def factory(location, params, dx_arr, PA_r, mint_list, L_y=None, L_z=None, x_nod
         parent_bc.setup_params()
 
         if len(temporal_functions) > 0:
-            if 'radiation' in parent_bc.name:
+            if not parent_bc.is_linear:
                 err_str = f'Radiation not supported for transient properties.'
                 raise ValueError(err_str)
             wrap_bc = boundary_types.temporal_boundary(parent_bc)
@@ -127,7 +136,7 @@ def factory(location, params, dx_arr, PA_r, mint_list, L_y=None, L_z=None, x_nod
         else:
             bc = parent_bc
 
-        if 'Temperature Control' in param_dict.keys() and location != 'External':
+        if 'Temperature Control' in param_dict.keys():
             final_bc = boundary_types.end_temperature_control(bc, dx_arr, mint_list)
             control_params = param_dict['Temperature Control']
             for param in required_control_params.keys():

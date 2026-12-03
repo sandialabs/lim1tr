@@ -9,6 +9,7 @@
 ########################################################################################
 
 import numpy as np
+import grid
 
 
 class bc_base:
@@ -34,7 +35,7 @@ class bc_base:
 
 class _bc_wrapper(bc_base):
     '''Base class for BCs that wrap another BC. Forwards attribute
-    lookups (my_end, n_ind, n_opp, is_linear, etc.) to the
+    lookups (my_end, n_ind, is_linear, etc.) to the
     wrapped BC so wrappers don't need to manually copy or special-case
     them.
     '''
@@ -57,10 +58,8 @@ class end_bc(bc_base):
         self.n_tot = dx_arr.shape[0]
         if self.my_end == 'left':
             self.n_ind = 0
-            self.n_opp = self.n_tot - 1
         elif self.my_end == 'right':
             self.n_ind = self.n_tot - 1
-            self.n_opp = 0
         else:
             err_str = 'Unrecognized boundary type {}.'.format(self.my_end)
             raise ValueError(err_str)
@@ -210,35 +209,7 @@ class end_temperature_control(_bc_wrapper):
         setattr(self.conv_bc, 'h', self.h_post)
         self.conv_bc.setup_params()
 
-        # Logic for the control TC location
-        self.cutoff_function = self.end_cutoff
-        if self.T_location == 0:
-            if self.bc.my_end == 'left':
-                self.n_cut = self.bc.n_ind
-            else:
-                self.n_cut = self.bc.n_opp
-        elif self.T_location == len(self.mint_list):
-            if self.bc.my_end == 'right':
-                self.n_cut = self.bc.n_ind
-            else:
-                self.n_cut = self.bc.n_opp
-        else:
-            self.cutoff_function = self.interface_cutoff
-            self.l_ind = self.mint_list[self.T_location - 1]
-            self.r_ind = self.l_ind + 1
-
-
-    def cutoff_base(self, T_state):
-        if T_state >= self.T_cutoff:
-            self.cutoff_trigger = True
-
-
-    def end_cutoff(self, T_state):
-        self.cutoff_base(T_state[self.n_cut])
-
-
-    def interface_cutoff(self, T_state):
-        self.cutoff_base(0.5*(T_state[self.l_ind] + T_state[self.r_ind]))
+        self.cut_nodes = grid.t_location_nodes(self.T_location, self.mint_list)
 
 
     def apply(self, eqn_sys, mat_man, t, T):
@@ -251,8 +222,8 @@ class end_temperature_control(_bc_wrapper):
     def post_step(self, T_state):
         # Check the accepted state only, so Newton iterates and rejected steps can't trip the cutoff
         self.bc.post_step(T_state)
-        if not self.cutoff_trigger:
-            self.cutoff_function(T_state)
+        if not self.cutoff_trigger and np.mean(T_state[self.cut_nodes]) >= self.T_cutoff:
+            self.cutoff_trigger = True
 
 
     def reset_time(self, t):

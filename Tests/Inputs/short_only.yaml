@@ -7,7 +7,7 @@ Materials:
 Species:
     Names: ['C6Li', 'CoO2', 'C6', 'LiCoO2', 'Inert']
     Initial Mass Fraction: [0.13, 0.16, 0.0, 0.16, 0.55]
-    Molecular Weights: [79.007, 90.931, 72.066, 97.872]
+    Molecular Weights: [79.007, 90.931, 72.066, 97.872, 1.0]
     Material Name: A
 
 Reactions:

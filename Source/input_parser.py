@@ -36,7 +36,7 @@ class input_parser:
         # Get the folder and file names for saving output
         abs_path = os.path.abspath(self.i_file)
         self.fold_name, file_name = os.path.split(abs_path)
-        self.file_name = file_name.split('.yaml')[0]
+        self.file_name = os.path.splitext(file_name)[0]
 
 
     def print_dictionary(self):
@@ -147,6 +147,8 @@ class input_parser:
             return
 
         rules = []
+        activated_bcs = set()
+        deactivated_bcs = set()
         for rule_name, rule_dict in self.cap_dict['Events'].items():
             cond_dict = rule_dict['Condition']
             cond_type = cond_dict['Type'].strip().lower()
@@ -154,28 +156,25 @@ class input_parser:
                 if not reac_man:
                     err_str = 'Event "{}": Cell TR condition requires the Reactions block.'.format(rule_name)
                     raise ValueError(err_str)
-                cell_index = cond_dict['Cell Index']
-                if not 0 <= cell_index < reac_man.n_cells:
-                    err_str = 'Event "{}": Cell Index {} out of range for {} reaction cells.'.format(
-                        rule_name, cell_index, reac_man.n_cells)
+                cell_num = cond_dict['Cell Index']
+                if not 1 <= cell_num <= reac_man.n_cells:
+                    err_str = 'Event "{}": Cell Index {} out of range; cells are numbered 1 to {}.'.format(
+                        rule_name, cell_num, reac_man.n_cells)
                     raise ValueError(err_str)
-                condition = events.tr_cell_condition(cell_index)
+                condition = events.tr_cell_condition(cell_num - 1)
             elif cond_type == 'temperature':
-                t_loc = cond_dict['T Location']
-                if t_loc == 0:
-                    node_indices = [0]
-                elif t_loc == len(grid_man.mint_list):
-                    node_indices = [grid_man.n_tot - 1]
-                else:
-                    l_ind = grid_man.mint_list[t_loc - 1]
-                    node_indices = [l_ind, l_ind + 1]
+                node_indices = grid.t_location_nodes(cond_dict['T Location'], grid_man.mint_list)
                 condition = events.temperature_condition(node_indices, cond_dict['T Cutoff'])
             else:
                 err_str = 'Event "{}": unrecognized condition type {}.'.format(rule_name, cond_dict['Type'])
                 raise ValueError(err_str)
 
-            trigger_actions = self.make_event_actions(rule_dict['On Trigger'], bc_man, rule_name)
-            release_actions = self.make_event_actions(rule_dict.get('On Release', {}), bc_man, rule_name)
+            trigger_dict = rule_dict.get('On Trigger')
+            if not isinstance(trigger_dict, dict) or not trigger_dict:
+                err_str = 'Event "{}": On Trigger must list at least one action.'.format(rule_name)
+                raise ValueError(err_str)
+            trigger_actions = self.make_event_actions(trigger_dict, bc_man, rule_name)
+            release_actions = self.make_event_actions(rule_dict.get('On Release') or {}, bc_man, rule_name)
             one_shot = rule_dict.get('One Shot', True)
             if one_shot and release_actions:
                 err_str = 'Event "{}": On Release requires One Shot: false.'.format(rule_name)
@@ -185,8 +184,15 @@ class input_parser:
             for action in trigger_actions:
                 if isinstance(action, events.activate_bc_action):
                     action.bc.active = False
+                    activated_bcs.add(action.bc)
+                elif isinstance(action, events.deactivate_bc_action):
+                    deactivated_bcs.add(action.bc)
 
             rules.append(events.event_rule(condition, trigger_actions, release_actions, one_shot))
+
+        for bc in activated_bcs & deactivated_bcs:
+            logging.warning('Boundary "{}" is both activated and deactivated by events; it starts inactive.'.format(
+                bc.user_name))
         bc_man.event_man = events.event_manager(rules)
 
 
@@ -282,7 +288,9 @@ class input_parser:
 
         # Set max steps if not provided
         if 'Max Steps' not in time_dict.keys():
-            time_dict['Max Steps'] = 1e7
+            time_dict['Max Steps'] = int(1e7)
+        else:
+            time_dict['Max Steps'] = int(float(time_dict['Max Steps']))
 
         # Set time stepper target error if not provided
         if 'Target Error' not in time_dict.keys():

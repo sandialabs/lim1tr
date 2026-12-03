@@ -10,12 +10,14 @@
 
 import unittest
 import numpy as np
-import sys, os, copy
+import sys, os, copy, shutil, tempfile
 sys.path.append('../')
 import main_fv
 sys.path.append('../Source')
+import boundary_factory
 import conduction
 import equation_sys
+import input_parser
 
 
 def build_eqn_sys(model):
@@ -140,6 +142,70 @@ class parser_regression_tests(unittest.TestCase):
         model.parser.cap_dict['Boundary']['Left'] = [{'Type': 'Convection', 'T': 300., 'h': 10.}]
         with self.assertRaises(ValueError):
             model.parser.apply_parse()
+
+
+    def test_molecular_weight_count_must_match_names(self):
+        model = main_fv.lim1tr_model(os.getcwd() + '/Inputs/anode_only.yaml')
+        model.parser.cap_dict['Species']['Molecular Weights'].pop()
+        with self.assertRaisesRegex(ValueError, 'molecular weights'):
+            model.parser.apply_parse()
+
+
+    def test_unknown_reaction_species_raises(self):
+        model = main_fv.lim1tr_model(os.getcwd() + '/Inputs/anode_only.yaml')
+        model.parser.cap_dict['Reactions'][1]['Products']['Unobtainium'] = 1
+        with self.assertRaisesRegex(ValueError, 'Unobtainium'):
+            model.parser.apply_parse()
+
+
+    def test_max_steps_string_is_cast_to_int(self):
+        model = main_fv.lim1tr_model(os.getcwd() + '/Inputs/small_cube.yaml')
+        model.parser.cap_dict['Time']['Max Steps'] = '1e3'
+        time_opts = model.parser.apply_parse()[-1]
+        self.assertEqual(time_opts['Max Steps'], 1000)
+
+
+    def test_yml_extension_is_stripped_from_output_name(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            yml_file = os.path.join(tmp_dir, 'case.yml')
+            shutil.copy(os.getcwd() + '/Inputs/small_cube.yaml', yml_file)
+            self.assertEqual(input_parser.input_parser(yml_file).file_name, 'case')
+
+
+    def test_steady_solve_warns_about_ignored_events(self):
+        model = main_fv.lim1tr_model(os.getcwd() + '/Inputs/simple_cond.yaml')
+        model.parser.cap_dict['Boundary']['Left']['Name'] = 'LeftBC'
+        model.parser.cap_dict['Events'] = {'Unused': {
+            'Condition': {'Type': 'Temperature', 'T Location': 0, 'T Cutoff': 400.0},
+            'On Trigger': {'Deactivate BC': 'LeftBC'}}}
+        with self.assertLogs(level='WARNING') as logs:
+            model.run_model()
+        self.assertTrue(any('Events' in line for line in logs.output))
+
+
+class boundary_option_conflict_tests(unittest.TestCase):
+    control = {'T Location': 0, 'T Cutoff': 400., 'T Post': 300., 'h Post': 0.}
+
+    def build(self, location, params):
+        dx_arr = np.full(4, 0.1)
+        return boundary_factory.factory(location, params, dx_arr, 1.0, [3], 1.0, 1.0, np.arange(4.))
+
+
+    def test_temperature_control_with_deactivation_time_raises(self):
+        with self.assertRaises(ValueError):
+            self.build('Left', {'Type': 'Heat Flux', 'Flux': 100., 'Deactivation Time': 5.,
+                'Temperature Control': self.control})
+
+
+    def test_temperature_control_on_external_raises(self):
+        with self.assertRaises(ValueError):
+            self.build('External', {'Type': 'Convection', 'h': 10., 'T': 300.,
+                'Temperature Control': self.control})
+
+
+    def test_unknown_location_raises(self):
+        with self.assertRaises(ValueError):
+            self.build('Middle', {'Type': 'Adiabatic'})
 
 
 if __name__ == '__main__':

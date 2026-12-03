@@ -20,6 +20,7 @@ import main_fv
 import boundary
 import boundary_types
 import events
+import grid
 from unit_mocks import grid_mock
 
 
@@ -214,6 +215,99 @@ class event_tests(unittest.TestCase):
         self.assertTrue(bc_man.get_by_name('RightBC').active)
 
 
+    def test_t_location_nodes(self):
+        mint_list = [4, 9, 14]
+        self.assertEqual(grid.t_location_nodes(0, mint_list), [0])
+        self.assertEqual(grid.t_location_nodes(2, mint_list), [9, 10])
+        self.assertEqual(grid.t_location_nodes(3, mint_list), [14])
+        for bad in (-1, 4, 1.5, True):
+            with self.assertRaises(ValueError):
+                grid.t_location_nodes(bad, mint_list)
+
+
+    def test_bad_t_location_raises(self):
+        for t_loc in (-1, 2):
+            model = self._make_model()
+            model.parser.cap_dict['Boundary']['Right']['Name'] = 'RightBC'
+            model.parser.cap_dict['Events'] = {'Cool Down': {
+                'Condition': {'Type': 'Temperature', 'T Location': t_loc, 'T Cutoff': 400.0},
+                'On Trigger': {'Deactivate BC': 'RightBC'}}}
+            with self.assertRaises(ValueError):
+                model.parser.apply_parse()
+
+
+    def test_bad_temperature_control_location_raises(self):
+        model = self._make_model()
+        model.parser.cap_dict['Boundary']['Left'] = {'Type': 'Heat Flux', 'Flux': 100.,
+            'Temperature Control': {'T Location': 2, 'T Cutoff': 400., 'T Post': 300., 'h Post': 0.}}
+        with self.assertRaises(ValueError):
+            model.parser.apply_parse()
+
+
+    def _make_multi_cell_model(self):
+        file_name = os.path.join(os.path.dirname(__file__), 'Inputs', 'multi_cell_systems.yaml')
+        model = main_fv.lim1tr_model(file_name)
+        model.parser.cap_dict['Boundary']['Left']['Name'] = 'LeftBC'
+        return model
+
+
+    def test_cell_index_counts_from_one(self):
+        model = self._make_multi_cell_model()
+        model.parser.cap_dict['Events'] = {'First Cell': {
+            'Condition': {'Type': 'Cell TR', 'Cell Index': 1},
+            'On Trigger': {'Deactivate BC': 'LeftBC'}}}
+        _, _, bc_man, reac_man, _, _ = model.parser.apply_parse()
+        self.assertEqual(bc_man.event_man.rules[0].condition.cell_index, 0)
+
+        for bad in (0, reac_man.n_cells + 1):
+            model = self._make_multi_cell_model()
+            model.parser.cap_dict['Events'] = {'Bad Cell': {
+                'Condition': {'Type': 'Cell TR', 'Cell Index': bad},
+                'On Trigger': {'Deactivate BC': 'LeftBC'}}}
+            with self.assertRaises(ValueError):
+                model.parser.apply_parse()
+
+
+    def test_missing_or_empty_on_trigger_raises(self):
+        for rule in ({}, {'On Trigger': None}, {'On Trigger': {}}):
+            model = self._make_model()
+            model.parser.cap_dict['Events'] = {'Empty': dict(rule,
+                Condition={'Type': 'Temperature', 'T Location': 0, 'T Cutoff': 400.0})}
+            with self.assertRaises(ValueError):
+                model.parser.apply_parse()
+
+
+    def test_empty_on_release_is_allowed(self):
+        model = self._make_model()
+        model.parser.cap_dict['Boundary']['Left']['Name'] = 'LeftBC'
+        model.parser.cap_dict['Events'] = {'Toggle': {
+            'Condition': {'Type': 'Temperature', 'T Location': 0, 'T Cutoff': 400.0},
+            'On Trigger': {'Deactivate BC': 'LeftBC'}, 'On Release': None, 'One Shot': False}}
+        _, _, bc_man, _, _, _ = model.parser.apply_parse()
+        self.assertEqual(bc_man.event_man.rules[0].release_actions, [])
+
+
+    def test_duplicate_bc_names_raise(self):
+        model = self._make_model()
+        model.parser.cap_dict['Boundary']['Left']['Name'] = 'SameBC'
+        model.parser.cap_dict['Boundary']['Right']['Name'] = 'SameBC'
+        with self.assertRaises(ValueError):
+            model.parser.apply_parse()
+
+
+    def test_conflicting_activation_warns(self):
+        model = self._make_model()
+        model.parser.cap_dict['Boundary']['Left']['Name'] = 'LeftBC'
+        cond = {'Type': 'Temperature', 'T Location': 0, 'T Cutoff': 400.0}
+        model.parser.cap_dict['Events'] = {
+            'On': {'Condition': cond, 'On Trigger': {'Activate BC': 'LeftBC'}},
+            'Off': {'Condition': dict(cond, **{'T Cutoff': 500.0}), 'On Trigger': {'Deactivate BC': 'LeftBC'}}}
+        with self.assertLogs(level='WARNING') as logs:
+            _, _, bc_man, _, _, _ = model.parser.apply_parse()
+        self.assertIn('LeftBC', logs.output[0])
+        self.assertFalse(bc_man.get_by_name('LeftBC').active)
+
+
     def test_no_events_block(self):
         model = self._make_model()
         mat_man, grid_man, bc_man, reac_man, data_man, time_opts = model.parser.apply_parse()
@@ -233,7 +327,7 @@ class event_tests(unittest.TestCase):
         model = self._make_model()
         model.parser.cap_dict['Boundary']['Left']['Name'] = 'LeftBC'
         model.parser.cap_dict['Events'] = {'No Rxn': {
-            'Condition': {'Type': 'Cell TR', 'Cell Index': 0},
+            'Condition': {'Type': 'Cell TR', 'Cell Index': 1},
             'On Trigger': {'Deactivate BC': ['LeftBC']}}}
         with self.assertRaises(ValueError):
             model.parser.apply_parse()
