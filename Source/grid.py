@@ -11,6 +11,23 @@
 import numpy as np
 
 
+def t_location_nodes(t_loc, mint_list):
+    '''Node indices whose mean temperature defines a T Location.
+    0 is the left end, len(mint_list) the right end, and i the interface
+    between layers i and i+1.
+    '''
+    n_layers = len(mint_list)
+    if isinstance(t_loc, bool) or not isinstance(t_loc, (int, np.integer)) or not 0 <= t_loc <= n_layers:
+        err_str = 'T Location {} must be an integer from 0 to {} (the number of layers).'.format(t_loc, n_layers)
+        raise ValueError(err_str)
+    if t_loc == 0:
+        return [0]
+    if t_loc == n_layers:
+        return [mint_list[-1]]
+    l_ind = mint_list[t_loc - 1]
+    return [l_ind, l_ind + 1]
+
+
 class grid_manager:
     def set_table(self, tab_dict):
         '''Sets the table from the parser.

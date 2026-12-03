@@ -45,10 +45,10 @@ class tr_tracker_tests(unittest.TestCase):
 
 
     def test_cell_names(self):
-        '''Cell names are index-based strings.'''
+        '''Cell names are numbered from 1.'''
         tracker = self._make_tracker(6, [(0, 3), (3, 6)])
         names = tracker.get_output()['TR Cell Names']
-        self.assertEqual(names, ['Cell 0', 'Cell 1'])
+        self.assertEqual(names, ['Cell 1', 'Cell 2'])
 
 
     # Node tracking — onset

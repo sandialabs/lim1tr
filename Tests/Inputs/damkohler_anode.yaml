@@ -7,7 +7,7 @@ Materials:
 Species:
     Names: ['C6Li', 'EC', 'C6', 'Li2CO3', 'C2H4', 'Inert']
     Initial Mass Fraction: [0.13, 0.054, 0.0, 0.0, 0.0, 0.816]
-    Molecular Weights: [79.007, 88.062, 72.066, 177.874, 28.054]
+    Molecular Weights: [79.007, 88.062, 72.066, 177.874, 28.054, 1.0]
     Material Name: A
 
 Reactions:

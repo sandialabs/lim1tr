@@ -63,9 +63,8 @@ class eqn_sys:
                 np.full(self.reac_man.initial_density.shape[0], species_weight)])
 
             from tr_tracker import thermal_runaway_tracker
-            t_rate_thr = time_opts.get('TR T Rate Threshold', 0.0)
             self.tr_tracker = thermal_runaway_tracker(
-                self.n_tot, self.reac_man.cell_bounds, t_rate_thr)
+                self.n_tot, self.reac_man.cell_bounds, time_opts['TR T Rate Threshold'])
 
         # Steady non-linear options
         self.print_nonlinear = False
@@ -412,7 +411,7 @@ class eqn_sys:
             # Reset system
             self.clean_nonlinear()
 
-        if i >= self.max_nonlinear_its:
+        if err > self.err_tol:
             logging.info('\nWarning!!! Maximum number of nonlinear iterations reached!\n')
 
         self.clean()

@@ -51,6 +51,9 @@ class rxn_model:
 
     def convert_to_mass(self, my_dict):
         for key, value in my_dict.items():
+            if key not in self.molecular_weights:
+                err_str = 'The species {} was not found in the species list in the species block.'.format(key)
+                raise ValueError(err_str)
             my_dict[key] = value*self.molecular_weights[key]
 
         return my_dict

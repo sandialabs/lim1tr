@@ -9,9 +9,7 @@
 ########################################################################################
 
 import numpy as np
-import logging
 import reaction_model_base
-np.seterr(over='raise')
 
 rxn_model_dictionary_included = {
     'Basic': 'basic_rxn',
@@ -115,18 +113,18 @@ class zcrit(reaction_model_base.rxn_model):
         '''
         tau = self.z_c*species_mat[self.name_map['Li2CO3'],:]
         tau[tau >= self.tau_crit] = self.tau_crit
-        con_fun = 0
+        C6Li = species_mat[self.name_map['C6Li'],:]
         try:
-            con_fun = self.a_e_crit*species_mat[self.name_map['C6Li'],:]*np.exp(-self.C_t*tau)
-            con_fun = np.asarray_chkfinite(con_fun)
-        except ValueError:
-            logging.info(species_mat[self.name_map['Li2CO3'],:])
-            logging.info(species_mat[self.name_map['C6Li'],:])
+            with np.errstate(over='raise', invalid='raise'):
+                con_fun = self.a_e_crit*C6Li*np.exp(-self.C_t*tau)
+            finite = np.all(np.isfinite(con_fun))
         except FloatingPointError:
-            logging.info(self.name_map)
-            logging.info(tau)
-            logging.info(species_mat)
-            raise(ValueError)
+            finite = False
+        if not finite:
+            Li2CO3 = species_mat[self.name_map['Li2CO3'],:]
+            err_str = 'Zcrit concentration function is not finite: Li2CO3 in [{:g}, {:g}], C6Li in [{:g}, {:g}].'.format(
+                np.min(Li2CO3), np.max(Li2CO3), np.min(C6Li), np.max(C6Li))
+            raise ValueError(err_str)
         return con_fun
 
 

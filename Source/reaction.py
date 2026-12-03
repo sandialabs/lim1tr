@@ -49,6 +49,10 @@ class reaction_manager:
             err_str = 'Number of species names must match number of initial mass fractions'
             raise ValueError(err_str)
 
+        if len(spec_dict['Molecular Weights']) != len(spec_dict['Names']):
+            err_str = 'Number of species names must match number of molecular weights'
+            raise ValueError(err_str)
+
         if (abs(1. - sum(spec_dict['Initial Mass Fraction'])) > self.small_number):
             err_str = 'Initial mass fractions do not sum to 1.0'
             raise ValueError(err_str)
