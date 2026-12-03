@@ -81,13 +81,12 @@ class simple_short(reaction_model_base.rxn_model):
     def concentration_derivative(self, species_mat):
         dr_ds_part = np.zeros(species_mat.shape)
         for reactant in self.reactants:
-            r_slice = species_mat[self.name_map[reactant],:]
-            r_slice *= (species_mat[self.name_map[reactant],:] > self.small_number)
-            dr_dv = self.short_lim/(r_slice + self.short_lim)**2
+            r_conc = species_mat[self.name_map[reactant],:]
+            dr_dv = self.short_lim/(r_conc + self.short_lim)**2*(r_conc > self.small_number)
             for other_reactant in self.reactants:
-                if reactant not in other_reactant:
+                if reactant != other_reactant:
                     v_conc = species_mat[self.name_map[other_reactant],:]
-                    dr_dv *= v_conc/(self.short_lim + v_conc)
+                    dr_dv *= v_conc/(self.short_lim + v_conc)*(v_conc > self.small_number)
             dr_ds_part[self.name_map[reactant],:] = dr_dv
         return dr_ds_part
 
@@ -141,7 +140,7 @@ class zcrit(reaction_model_base.rxn_model):
         crit_fun = self.a_e_crit*np.exp(-self.C_t*tau)
 
         # Li2CO3 derivative
-        dr_dsalt_part = species_mat[self.name_map['Li2CO3'],:]*crit_fun*(-self.C_t*self.z_c)
+        dr_dsalt_part = species_mat[self.name_map['C6Li'],:]*crit_fun*(-self.C_t*self.z_c)
         dr_dsalt_part[tau >= self.tau_crit] = 0.0
         dr_ds_part[self.name_map['Li2CO3'],:] = dr_dsalt_part
 
@@ -180,5 +179,6 @@ class simple_mass_loss(reaction_model_base.rxn_model):
         return self.A*0.5*(np.tanh(T - self.T_cut) + 1)
 
 
-    def evaluate_rate_constant_derivative(self, T, my_k):
-        return self.A*0.5*(1 - np.tanh(T - self.T_cut)**2)
+    def evaluate_rate_constant_derivative_part(self, T):
+        # (dk/dT)/k for k = A*0.5*(tanh + 1)
+        return 1 - np.tanh(T - self.T_cut)

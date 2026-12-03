@@ -8,6 +8,7 @@
 #                                                                                      #
 ########################################################################################
 
+import copy
 import warnings
 import numpy as np
 import os
@@ -114,19 +115,15 @@ class input_parser:
                 raise ValueError(
                     'DSC mode: domain table has {} rows; only 1 is expected.'.format(n_layers))
             bnd = self.cap_dict['Boundary']
-            for loc in ('Left', 'Right'):
-                bc_type = bnd.get(loc, {}).get('Type', 'Adiabatic')
-                if bc_type.lower() != 'adiabatic':
-                    raise ValueError(
-                        'DSC mode: {} boundary is {} (expected Adiabatic).'.format(loc, bc_type))
-            ext = bnd.get('External')
-            if ext is not None:
-                ext_list = ext if isinstance(ext, list) else [ext]
-                for bc in ext_list:
+            for loc in ('Left', 'Right', 'External'):
+                loc_bcs = bnd.get(loc)
+                if loc_bcs is None:
+                    continue
+                for bc in loc_bcs if isinstance(loc_bcs, list) else [loc_bcs]:
                     bc_type = bc.get('Type', 'Adiabatic')
-                    if bc_type.lower() != 'adiabatic':
+                    if bc_type.strip().lower() != 'adiabatic':
                         raise ValueError(
-                            'DSC mode: External boundary is {} (expected Adiabatic).'.format(bc_type))
+                            'DSC mode: {} boundary is {} (expected Adiabatic).'.format(loc, bc_type))
 
         # Events (optional)
         self.load_events(bc_man, grid_man, reac_man)
@@ -268,7 +265,7 @@ class input_parser:
         Returns:
             time_dict (dictionary): timing options
         '''
-        time_dict = self.cap_dict['Time']
+        time_dict = copy.deepcopy(self.cap_dict['Time'])
 
         # Adaptive (default) or fixed time
         if 'dt' in time_dict.keys():

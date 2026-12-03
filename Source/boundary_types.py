@@ -24,7 +24,7 @@ class bc_base:
         raise NotImplementedError
 
 
-    def post_step(self):
+    def post_step(self, T_state):
         return 0
 
 
@@ -34,7 +34,7 @@ class bc_base:
 
 class _bc_wrapper(bc_base):
     '''Base class for BCs that wrap another BC. Forwards attribute
-    lookups (my_end, n_ind, n_opp, k_ind, is_linear, etc.) to the
+    lookups (my_end, n_ind, n_opp, is_linear, etc.) to the
     wrapped BC so wrappers don't need to manually copy or special-case
     them.
     '''
@@ -58,11 +58,9 @@ class end_bc(bc_base):
         if self.my_end == 'left':
             self.n_ind = 0
             self.n_opp = self.n_tot - 1
-            self.k_ind = 0
         elif self.my_end == 'right':
             self.n_ind = self.n_tot - 1
             self.n_opp = 0
-            self.k_ind = self.n_tot - 2
         else:
             err_str = 'Unrecognized boundary type {}.'.format(self.my_end)
             raise ValueError(err_str)
@@ -70,6 +68,12 @@ class end_bc(bc_base):
 
     def apply(self, eqn_sys, mat_man, t, T_state):
         return 0
+
+
+    def half_cell_conductance(self, mat_man):
+        # Uses the end cell's own k; k_arr is face-averaged and includes contact resistance
+        k_end = mat_man.get_material(mat_man.mat_nodes[self.n_ind]).eval_k()
+        return 2*k_end/self.dx_arr[self.n_ind]
 
 
 class end_dirichlet(end_bc):
@@ -81,7 +85,7 @@ class end_dirichlet(end_bc):
 
 
     def apply(self, eqn_sys, mat_man, t, T_state):
-        phi = 2*mat_man.k_arr[self.k_ind]/self.dx_arr[self.n_ind]
+        phi = self.half_cell_conductance(mat_man)
         eqn_sys.LHS_c[self.n_ind] += phi
         eqn_sys.RHS[self.n_ind] += phi*self.T
 
@@ -100,7 +104,7 @@ class end_convection(end_bc):
         if len(self.dx_arr) == 1:
             c_end = self.h
         else:
-            phi = 2*mat_man.k_arr[self.k_ind]/self.dx_arr[self.n_ind]
+            phi = self.half_cell_conductance(mat_man)
             c_end = self.h*phi/(self.h + phi)
         eqn_sys.LHS_c[self.n_ind] += c_end
         eqn_sys.RHS[self.n_ind] += c_end*self.T
@@ -238,13 +242,22 @@ class end_temperature_control(_bc_wrapper):
 
 
     def apply(self, eqn_sys, mat_man, t, T):
-        self.cutoff_function(T)
-        self.bc.apply(eqn_sys, mat_man, t, T)
-
-
-    def post_step(self):
         if self.cutoff_trigger:
-            self.apply = self.conv_bc.apply
+            self.conv_bc.apply(eqn_sys, mat_man, t, T)
+        else:
+            self.bc.apply(eqn_sys, mat_man, t, T)
+
+
+    def post_step(self, T_state):
+        # Check the accepted state only, so Newton iterates and rejected steps can't trip the cutoff
+        self.bc.post_step(T_state)
+        if not self.cutoff_trigger:
+            self.cutoff_function(T_state)
+
+
+    def reset_time(self, t):
+        self.cutoff_trigger = False
+        self.bc.reset_time(t)
 
 
 class timed_boundary(_bc_wrapper):
@@ -252,15 +265,21 @@ class timed_boundary(_bc_wrapper):
         self.bc = bc
         self.off_time = off_time
         self.name = self.bc.name + '_timed'
+        self.time_offset = 0.0
+
+
+    def reset_time(self, t):
+        self.time_offset = t
+        self.bc.reset_time(t)
 
 
     def apply(self, eqn_sys, mat_man, t, T_state):
-        if self.off_time > t:
+        if self.off_time > t - self.time_offset:
             self.bc.apply(eqn_sys, mat_man, t, T_state)
 
 
-    def post_step(self):
-        self.bc.post_step()
+    def post_step(self, T_state):
+        self.bc.post_step(T_state)
 
 
 class temporal_boundary(_bc_wrapper):
@@ -291,8 +310,8 @@ class temporal_boundary(_bc_wrapper):
             setattr(self.bc, self.param_names[i], self.param_functions[i](t))
 
 
-    def post_step(self):
-        self.bc.post_step()
+    def post_step(self, T_state):
+        self.bc.post_step(T_state)
 
 
 class ramp_function:

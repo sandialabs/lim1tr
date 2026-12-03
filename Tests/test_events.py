@@ -102,6 +102,39 @@ class event_tests(unittest.TestCase):
         self.assertAlmostEqual(sys_mock.RHS[0], 100.0 + 2.0*10.0)
 
 
+    def test_activate_action_restarts_deactivation_time(self):
+        flux_bc = boundary_types.end_flux(np.full(3, 0.1), 'Left')
+        flux_bc.flux = 50.0
+        flux_bc.setup_params()
+        timed = boundary_types.timed_boundary(flux_bc, 10.0)
+        events.activate_bc_action(timed).execute(50.0)
+        sys_mock = MockSys(3)
+        timed.apply(sys_mock, None, 55.0, None)
+        self.assertAlmostEqual(sys_mock.RHS[0], 50.0)
+        sys_mock = MockSys(3)
+        timed.apply(sys_mock, None, 61.0, None)
+        self.assertEqual(sys_mock.RHS[0], 0.0)
+
+
+    def test_activate_action_resets_temperature_control(self):
+        flux_bc = boundary_types.end_flux(np.full(3, 0.1), 'Left')
+        flux_bc.flux = 50.0
+        flux_bc.setup_params()
+        control = boundary_types.end_temperature_control(flux_bc, np.full(3, 0.1), [2])
+        control.T_location = 0
+        control.T_cutoff = 400.0
+        control.T_post = 300.0
+        control.h_post = 0.0
+        control.setup_params()
+        control.post_step(np.array([450.0, 300.0, 300.0]))
+        self.assertTrue(control.cutoff_trigger)
+        events.activate_bc_action(control).execute(20.0)
+        self.assertFalse(control.cutoff_trigger)
+        sys_mock = MockSys(3)
+        control.apply(sys_mock, None, 21.0, None)
+        self.assertAlmostEqual(sys_mock.RHS[0], 50.0)
+
+
     # Rules
     def test_one_shot_latches(self):
         cond = events.temperature_condition([0], 350.0)

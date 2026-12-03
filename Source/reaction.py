@@ -8,6 +8,7 @@
 #                                                                                      #
 ########################################################################################
 
+import copy
 import numpy as np
 import logging
 import reaction_system
@@ -129,7 +130,8 @@ class reaction_manager:
         self.model_list = []
         active_cells = np.zeros([self.n_rxn, self.n_cells], dtype=int)
         for i in range(self.n_rxn):
-            rxn_info = rxn_dict[rxn_nums[i]]
+            # Copy so the models' unit conversions and defaults don't modify the input
+            rxn_info = copy.deepcopy(rxn_dict[rxn_nums[i]])
 
             # Use Basic reaction if none specified
             if 'Type' not in rxn_info.keys():

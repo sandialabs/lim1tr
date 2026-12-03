@@ -137,17 +137,25 @@ class damkohler_limiter_ri(rxn_submodel):
 
 
     def concentration_function(self, species_mat):
+        # k depends on species, but the rate constant interface only receives T.
+        # reaction_system always evaluates this on the same nodes immediately
+        # before the rate constant, so sp_13 is cached here for those calls.
         self.sp_13 = np.maximum(species_mat[self.sp_ind,:],0)**(1/3)
         return np.ones(species_mat.shape[1])
 
 
     def evaluate_rate_constant(self, T_arr):
-        return self.sp_13/(self.sp_13 + self.AD*np.exp(-self.EDoR/T_arr)*(self.sp_o_13 - self.sp_13))
+        Da = self.AD*np.exp(-self.EDoR/T_arr)*(self.sp_o_13 - self.sp_13)
+        denom = self.sp_13 + Da
+        # With no shell and no core left (e.g. zero initial mass), there is no diffusion limit
+        return np.divide(self.sp_13, denom, out=np.ones_like(denom), where=denom > self.small_number)
 
 
     def evaluate_rate_constant_derivative_part(self, T_arr):
         Da = self.AD*(self.sp_o_13 - self.sp_13)*np.exp(-self.EDoR/T_arr)
-        return (-1*self.EDoR/T_arr**2)*Da/(self.sp_13 + Da)
+        denom = self.sp_13 + Da
+        Da_frac = np.divide(Da, denom, out=np.zeros_like(denom), where=denom > self.small_number)
+        return (-1*self.EDoR/T_arr**2)*Da_frac
 
 
     def concentration_derivative(self, species_mat):

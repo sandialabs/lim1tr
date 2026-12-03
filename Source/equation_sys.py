@@ -27,6 +27,8 @@ class eqn_sys:
         self.target_error = time_opts['Target Error']
         self.newton_tolerance = time_opts['Newton Tolerance']
         self.linear_setup_rate = time_opts['Maximum Steps Per Jacobian']
+        self.max_steps = time_opts['Max Steps']
+        self.last_step_time = 0.0
         self.end_time = time_opts['Run Time']
         self.fixed_step = time_opts['Fixed Step']
         self.dt = time_opts['dt']
@@ -35,6 +37,8 @@ class eqn_sys:
         else:
             dt_f = 1.0/time_opts['Output Frequency']
             self.t = np.arange(0, self.end_time, dt_f)
+        # arange can land on (or within roundoff of) end_time; drop it before appending
+        self.t = self.t[self.t < self.end_time*(1 - 1e-12)]
         self.t = np.concatenate((self.t, np.full(1,self.end_time)))
 
         # Diffusion and material operators
@@ -167,17 +171,18 @@ class eqn_sys:
         T_state = state[:self.n_tot]
         self.apply_energy_eq_operators(t, T_state)
 
+        # Non-linear BCs. Applied before forming F because a nonlinear BC
+        # (e.g. temperature control after cutoff) may add linear LHS/RHS terms.
+        tnl_st = time.time()
+        self.bc_man.apply_nonlinear(self, self.mat_man, t, T_state)
+        self.nlbc_time += time.time() - tnl_st
+
         # Compute linear contributions to F
         tl_st = time.time()
         self.F += self.LHS_c*T_state - self.RHS
         self.F[:-1] += self.LHS_u[:-1]*T_state[1:]
         self.F[1:] += self.LHS_l[1:]*T_state[:-1]
         self.cond_F_time += time.time() - tl_st
-
-        # Non-linear BCs
-        tnl_st = time.time()
-        self.bc_man.apply_nonlinear(self, self.mat_man, t, T_state)
-        self.nlbc_time += time.time() - tnl_st
 
         # Transient contribution
         self.F *= -1*self.mat_man.i_m_arr
@@ -208,13 +213,14 @@ class eqn_sys:
                 for j in range(self.dof_node):
                     R_jac[0,j,:] *= self.mat_man.i_rcp
 
-            if self.mass_loss:
+            if self.mass_loss and not self.reac_man.dsc_mode:
                 # Product rule for solid species
                 F_rho = self.F_last[:self.n_tot]/self.mat_man.rho_arr
                 self.reac_man.solid_product(R_jac, F_rho)
 
-            # Add in conduction contribution to center diagonal
-            R_jac[0,0,:] += self.J_c
+            # Add in conduction contribution to center diagonal (T is prescribed in DSC mode)
+            if not self.reac_man.dsc_mode:
+                R_jac[0,0,:] += self.J_c
             self.R_jac = R_jac
             self.time_reaction_jac += time.time() - t_st
 
@@ -317,7 +323,8 @@ class eqn_sys:
 
 
     def post_step(self, t, state, residual, number_of_time_steps):
-        self.bc_man.post_step()
+        self.last_step_time = t
+        self.bc_man.post_step(state[:self.n_tot])
         if self.tr_tracker is not None:
             RHS_T, _ = self.reac_man.right_hand_side(t, state)
             self.tr_tracker.update(t, RHS_T * self.mat_man.i_rcp)
