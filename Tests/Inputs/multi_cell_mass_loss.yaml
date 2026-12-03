@@ -1,0 +1,69 @@
+Materials:
+    A:
+        k: 1.
+        rho: 2000.
+        cp: 500.
+    B:
+        k: 10.
+        rho: 3000.
+        cp: 400.
+
+Species:
+    Names: ['AA', 'BB', 'CC']
+    Initial Mass Fraction: [0.7, 0.2, 0.1]
+    Molecular Weights: [4., 2., 2.]
+    Gas Species: ['CC']
+    Material Name: A
+
+Reactions:
+    1:
+        A: 1e7
+        E: 10000.
+        R: 1
+        H: -100000
+        Reactants:
+            'AA': 1
+        Products:
+            'BB': 2
+        Orders:
+            'AA': 1
+        Type: 'Basic'
+    2:
+        A: 1e5
+        E: 8000.
+        R: 1
+        H: -50000
+        Reactants:
+            'BB': 1
+        Products:
+            'CC': 1
+        Orders:
+            'AA': 0.5
+            'BB': 1
+        Type: 'Basic'
+        Active Cells: [2]
+
+Domain Table:
+    Material Name: [B, A, B, A, A, B]
+    Thickness: [0.02, 0.03, 0.01, 0.02, 0.03, 0.02]
+    dx: [0.01, 0.005, 0.005, 0.005, 0.01, 0.01]
+
+Boundary:
+    External:
+        Type: Adiabatic
+    Left:
+        Type: Convection
+        h: 100.
+        T: 800.
+    Right:
+        Type: Convection
+        h: 100.
+        T: 400.
+
+Time:
+    Run Time: 10.0
+    T Initial: 400
+
+Other:
+    Y Dimension: 0.01
+    Z Dimension: 0.01

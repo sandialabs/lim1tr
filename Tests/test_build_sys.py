@@ -115,27 +115,127 @@ class build_tests(unittest.TestCase):
         self.assertTrue(err_tot < 10e-12, '\tFailed with error {:0.1e}\n'.format(err_tot))
 
 
-    def test_jac_index_mapping(self):
-        print('\nTesting Jacobian index mapping...')
-        model = main_fv.lim1tr_model('./Inputs/simpler_source.yaml')
+    def build_reacting_sys(self, file_name):
+        model = main_fv.lim1tr_model(file_name)
         mat_man, grid_man, bc_man, reac_man, data_man, time_opts = model.parser.apply_parse()
-
-        # Evaluate properties
         mat_man.eval_props()
-
-        # Initialize conduction manager
         cond_man = conduction.conduction_manager(grid_man)
-
-        # Initialize equation system
         eqn_sys = equation_sys.eqn_sys(mat_man, cond_man, bc_man, grid_man, reac_man, time_opts)
-        eqn_sys.setup_jacobian(0, eqn_sys.initial_state)
 
-        # np.set_printoptions(precision=5, suppress=True, linewidth=220)
-        # print(eqn_sys.jac.todense())
-        eqn_sys.jac.data = eqn_sys.ind_jac.data
-        Jac_diff = np.abs(eqn_sys.jac.todense() - eqn_sys.ind_jac.todense())
-        err_tot = np.sum(Jac_diff)
-        self.assertTrue(err_tot < 10e-12, '\tFailed with error {:0.1e}\n'.format(err_tot))
+        # Hot, partially reacted state so all Jacobian terms are active
+        rng = np.random.default_rng(1)
+        state = np.copy(eqn_sys.initial_state)
+        state[:eqn_sys.n_tot] = 500. + 100.*rng.random(eqn_sys.n_tot)
+        state[eqn_sys.n_tot:] *= 0.5 + 0.5*rng.random(state.size - eqn_sys.n_tot)
+        state[eqn_sys.n_tot:] += 10.*rng.random(state.size - eqn_sys.n_tot)
+        return eqn_sys, reac_man, state
+
+
+    def test_reactions_grouped_by_system(self):
+        print('\nTesting reactions evaluated across cells by system...')
+        eqn_sys, reac_man, state = self.build_reacting_sys('./Inputs/multi_cell_systems.yaml')
+        n_tot = eqn_sys.n_tot
+        self.assertEqual(reac_man.n_cells, 3)
+        self.assertEqual(len(reac_man.reaction_systems), 2)
+        RHS_T, RHS_species = reac_man.right_hand_side(0, state)
+        RHS_species = RHS_species.reshape(reac_man.n_species, reac_man.n_rxn_nodes)
+        R_jac = reac_man.jacobian(0, state)
+
+        # Reference: evaluate each cell on its own with the system it should use
+        err_tot = 0.0
+        species_all = state[n_tot:].reshape(reac_man.n_species, reac_man.n_rxn_nodes)
+        for k, cell in enumerate(reac_man.cells):
+            n_rxn = 2 if k == 1 else 1
+            rxn_sys = [rs for rs in reac_man.reaction_systems if rs.n_rxn == n_rxn][0]
+            b1, b2 = cell.bounds
+            o1, o2 = cell.offset, cell.offset + cell.my_n
+            T_ref, species_ref = rxn_sys.evaluate_ode(0, state[b1:b2], np.copy(species_all[:,o1:o2]))
+            jac_ref = rxn_sys.evaluate_jacobian(0, state[b1:b2], np.copy(species_all[:,o1:o2]))
+            err_tot += np.max(np.abs(RHS_T[b1:b2] - T_ref))/np.max(np.abs(T_ref))
+            err_tot += np.max(np.abs(RHS_species[:,o1:o2] - species_ref))/np.max(np.abs(species_ref))
+            err_tot += np.max(np.abs(R_jac[:,:,b1:b2] - jac_ref))/np.max(np.abs(jac_ref))
+        self.assertTrue(err_tot < 1e-12, '\tFailed with error {:0.1e}\n'.format(err_tot))
+
+
+    def check_species_jacobian(self, file_name):
+        '''Compare the Jacobian columns for each species against finite
+        differences of the right hand side. Nodes only couple to their own
+        species, so one species can be perturbed at all nodes at once.
+        '''
+        eqn_sys, reac_man, state = self.build_reacting_sys(file_name)
+        n_tot = eqn_sys.n_tot
+        n_rxn = reac_man.n_rxn_nodes
+        T_idx = reac_man.rxn_T_idx
+        eqn_sys.full_clean()
+        eqn_sys.setup_jacobian(0, state)
+        R_jac = np.copy(eqn_sys.R_jac)
+
+        F_0 = np.copy(eqn_sys.right_hand_side(0, state))
+        err_tot = 0.0
+        for j in range(reac_man.n_species):
+            cols = n_tot + j*n_rxn + np.arange(n_rxn)
+            delta = 1e-6*np.maximum(np.abs(state[cols]), 1.0)
+            state_p = np.copy(state)
+            state_p[cols] += delta
+            dF = eqn_sys.right_hand_side(0, state_p) - F_0
+            fd_jac = [dF[T_idx]/delta] + [
+                dF[n_tot + i*n_rxn + np.arange(n_rxn)]/delta for i in range(reac_man.n_species)]
+            for i in range(reac_man.n_species + 1):
+                scale = max(np.max(np.abs(R_jac[i,j+1,T_idx])), np.max(np.abs(fd_jac[i])), 1e-12)
+                err_tot = max(err_tot, np.max(np.abs(R_jac[i,j+1,T_idx] - fd_jac[i]))/scale)
+        self.assertTrue(err_tot < 1e-4, '\tFailed with error {:0.1e}\n'.format(err_tot))
+
+
+    def test_species_jacobian(self):
+        print('\nTesting species Jacobian against finite differences...')
+        self.check_species_jacobian('./Inputs/multi_cell_systems.yaml')
+
+
+    def test_species_jacobian_mass_loss(self):
+        print('\nTesting species Jacobian with mass loss against finite differences...')
+        self.check_species_jacobian('./Inputs/multi_cell_mass_loss.yaml')
+
+
+    def check_schur_solve(self, file_name):
+        eqn_sys, reac_man, state = self.build_reacting_sys(file_name)
+        n_tot = eqn_sys.n_tot
+        n_rxn = reac_man.n_rxn_nodes
+        prefactor = 0.3
+        eqn_sys.setup_schur(0, state, prefactor)
+
+        # Assemble prefactor*J - I densely from the Jacobian parts
+        n_eq = state.size
+        J = np.zeros([n_eq, n_eq])
+        nodes = np.arange(n_tot)
+        J[nodes, nodes] = eqn_sys.R_jac[0,0,:]
+        J[nodes[1:], nodes[:-1]] = eqn_sys.J_l[1:]
+        J[nodes[:-1], nodes[1:]] = eqn_sys.J_u[:-1]
+        T_idx = reac_man.rxn_T_idx
+        cols = np.arange(n_rxn)
+        for i in range(eqn_sys.dof_node):
+            for j in range(eqn_sys.dof_node):
+                if i == 0 and j == 0:
+                    continue
+                rows_i = T_idx if i == 0 else n_tot + (i-1)*n_rxn + cols
+                cols_j = T_idx if j == 0 else n_tot + (j-1)*n_rxn + cols
+                J[rows_i, cols_j] = eqn_sys.R_jac[i,j,T_idx]
+        A = prefactor*J - np.eye(n_eq)
+
+        residual = np.random.default_rng(2).random(n_eq)
+        x_ref = np.linalg.solve(A, residual)
+        x, _, _ = eqn_sys.solve_schur(residual)
+        err = np.max(np.abs(x - x_ref))/np.max(np.abs(x_ref))
+        self.assertTrue(err < 1e-12, '\tFailed with error {:0.1e}\n'.format(err))
+
+
+    def test_schur_solve(self):
+        print('\nTesting Schur complement linear solve...')
+        self.check_schur_solve('./Inputs/multi_cell_systems.yaml')
+
+
+    def test_schur_solve_mass_loss(self):
+        print('\nTesting Schur complement linear solve with mass loss...')
+        self.check_schur_solve('./Inputs/multi_cell_mass_loss.yaml')
 
 
 if __name__ == '__main__':

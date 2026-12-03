@@ -84,9 +84,8 @@ class reaction_manager:
                 self.cells.append(reaction_layer.reaction_layer(self.first_node_list[k:k+2], self.n_rxn_nodes, self.n_tot))
                 self.n_rxn_nodes += self.cells[-1].my_n
 
-        # Set the total number of rxn nodes on each layer
-        for k in range(self.n_cells):
-            self.cells[k].set_n_rxn_nodes(self.n_rxn_nodes)
+        # Temperature node index of each rxn node column
+        self.rxn_T_idx = np.concatenate([np.arange(*cell.bounds) for cell in self.cells])
 
         # Set the initial density state after the number of rxn nodes has been determined
         self.initial_density = np.zeros(self.n_rxn_nodes*self.n_species)
@@ -165,50 +164,52 @@ class reaction_manager:
             self.reaction_systems.append(reaction_system.reaction_system(
                 frac_mat[:,rxn_inds], model_sub_list))
 
-        # Set reaction systems on cells
-        for i in range(self.n_cells):
-            self.cells[i].set_reaction_system(self.reaction_systems[system_index[i]])
+        # Group the rxn node columns of all cells sharing a reaction system
+        # so each system is evaluated once over all of its nodes
+        self.system_groups = []
+        for i in range(len(self.reaction_systems)):
+            cols = np.concatenate([
+                np.arange(self.cells[k].offset, self.cells[k].offset + self.cells[k].my_n)
+                for k in range(self.n_cells) if system_index[k] == i])
+            self.system_groups.append((self.reaction_systems[i], self.rxn_T_idx[cols], cols))
+
+
+    def species_matrix(self, state):
+        '''Species densities (n_species, n_rxn_nodes) as a view of the state'''
+        return state[self.n_tot:].reshape(self.n_species, self.n_rxn_nodes)
 
 
     def right_hand_side(self, t, state):
         RHS_T = np.zeros(self.n_tot)
         RHS_species = np.zeros([self.n_species, self.n_rxn_nodes])
-        for i in range(self.n_cells):
-            T_part, s_part = self.cells[i].evaluate_rhs(t, state)
-            b1, b2 = self.cells[i].bounds
-            RHS_T[b1:b2] = T_part
-            o1 = self.cells[i].offset
-            o2 = o1 + self.cells[i].my_n
-            RHS_species[:,o1:o2] = s_part
+        species_mat = self.species_matrix(state)
+        for rxn_sys, T_idx, cols in self.system_groups:
+            # Fancy indexing copies, so models may modify their inputs in place
+            RHS_T[T_idx], RHS_species[:,cols] = rxn_sys.evaluate_ode(
+                t, state[T_idx], species_mat[:,cols])
 
         return RHS_T, RHS_species.flatten()
 
 
     def jacobian(self, t, state):
         R_jac = np.zeros([self.n_species+1, self.n_species+1, self.n_tot])
-        for i in range(self.n_cells):
-            b1, b2 = self.cells[i].bounds
-            R_jac[:,:,b1:b2] = self.cells[i].evaluate_jacobian(t, state)
+        species_mat = self.species_matrix(state)
+        for rxn_sys, T_idx, cols in self.system_groups:
+            R_jac[:,:,T_idx] = rxn_sys.evaluate_jacobian(t, state[T_idx], species_mat[:,cols])
 
         return R_jac
 
 
     def update_rho(self, state, mat_man):
-        for i in range(self.n_cells):
-            T_arr, species_mat = self.cells[i].slice_state(state)
-
-            # Sum solid species on cell
-            b_1, b_2 = self.cells[i].bounds
-            mat_man.rho_arr[b_1:b_2] = np.sum(species_mat[self.solid_inds,:], axis=0)
-
+        species_mat = self.species_matrix(state)
+        mat_man.rho_arr[self.rxn_T_idx] = np.sum(species_mat[self.solid_inds,:], axis=0)
         mat_man.update_rho_arrays()
 
 
     def solid_product(self, R_jac, F_rho):
-        for i in range(self.n_cells):
-            b1, b2 = self.cells[i].bounds
-            for s in self.solid_inds:
-                R_jac[0,s,b1:b2] -= F_rho[b1:b2]
+        # Species s is at Jacobian index s+1 (index 0 is temperature)
+        for s in self.solid_inds:
+            R_jac[0,s+1,self.rxn_T_idx] -= F_rho[self.rxn_T_idx]
 
 
     def print_timings(self):

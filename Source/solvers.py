@@ -58,12 +58,13 @@ def transient_solve(eqn_sys, verbose=True):
         step_size = PIController(target_error=eqn_sys.target_error, max_ramp=2.0)
 
     if eqn_sys.reac_man:
-        linear_setup=eqn_sys.setup_superlu
-        linear_solve=eqn_sys.solve_superlu
+        linear_setup=eqn_sys.setup_schur
+        linear_solve=eqn_sys.solve_schur
     else:
         linear_setup=eqn_sys.setup_conduction
         linear_solve=eqn_sys.solve_conduction
-    method=KennedyCarpenterS6P4Q3(SimpleNewtonSolver(norm_weighting=eqn_sys.norm_weighting))
+    method=KennedyCarpenterS6P4Q3(SimpleNewtonSolver(
+        norm_weighting=eqn_sys.norm_weighting, tolerance=eqn_sys.newton_tolerance))
 
     t_st = time.time()
     with _tee_to_log_file():

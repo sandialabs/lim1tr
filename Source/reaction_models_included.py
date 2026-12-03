@@ -38,7 +38,8 @@ class basic_rxn(reaction_model_base.rxn_model):
         '''Basic concentration function.
         Product of rho^mu
         '''
-        return np.prod(np.power(np.maximum(species_mat,0.0), self.orders), axis=0)
+        ordered = species_mat[self.d_s_inds,:]
+        return np.prod(np.power(np.maximum(ordered,0.0), self.orders[self.d_s_inds]), axis=0)
 
 
     def concentration_derivative(self, species_mat):
