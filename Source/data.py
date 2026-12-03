@@ -40,9 +40,9 @@ class data_manager:
             for i in range(1,len(self.dof_name_list)):
                 self.data_dict[self.dof_name_list[i]] = np.zeros([t.shape[0], self.n_tot])
                 for k in range(self.reac_man.n_cells):
-                    b1, b2 = self.reac_man.cells[k].bounds
-                    o1 = self.n_tot + self.reac_man.cells[k].offset + (i-1)*self.reac_man.n_rxn_nodes
-                    o2 = o1 + self.reac_man.cells[k].my_n
+                    b1, b2 = self.reac_man.cell_bounds[k]
+                    o1 = self.n_tot + self.reac_man.cell_offsets[k] + (i-1)*self.reac_man.n_rxn_nodes
+                    o2 = o1 + b2 - b1
                     self.data_dict[self.dof_name_list[i]][:,b1:b2] = q[:,o1:o2]
             self.calculate_rates(t, q)
 
@@ -70,9 +70,9 @@ class data_manager:
         for i in range(1,len(self.dof_name_list)):
             self.rate_dict[self.dof_name_list[i]] = np.zeros([t.shape[0], self.n_tot])
             for k in range(self.reac_man.n_cells):
-                b1, b2 = self.reac_man.cells[k].bounds
-                o1 = self.n_tot + self.reac_man.cells[k].offset + (i-1)*self.reac_man.n_rxn_nodes
-                o2 = o1 + self.reac_man.cells[k].my_n
+                b1, b2 = self.reac_man.cell_bounds[k]
+                o1 = self.n_tot + self.reac_man.cell_offsets[k] + (i-1)*self.reac_man.n_rxn_nodes
+                o2 = o1 + b2 - b1
                 self.rate_dict[self.dof_name_list[i]][:,b1:b2] = dq_dt[:,o1:o2]
 
 

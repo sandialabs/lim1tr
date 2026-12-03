@@ -61,7 +61,7 @@ class eqn_sys:
             from tr_tracker import thermal_runaway_tracker
             t_rate_thr = time_opts.get('TR T Rate Threshold', 0.0)
             self.tr_tracker = thermal_runaway_tracker(
-                self.n_tot, self.reac_man.cells, t_rate_thr)
+                self.n_tot, self.reac_man.cell_bounds, t_rate_thr)
 
         # Steady non-linear options
         self.print_nonlinear = False
