@@ -288,11 +288,17 @@ class eqn_sys:
         # Per rxn node blocks (n_rxn_nodes, dof_node, dof_node)
         node_blocks = prefactor*np.ascontiguousarray(np.moveaxis(self.R_jac[:,:,T_idx], 2, 0))
         species_block = node_blocks[:,1:,1:] - np.eye(self.dof_node - 1)
-        self.T_species_coupling = np.ascontiguousarray(node_blocks[:,:1,1:])
+        T_species_coupling = node_blocks[:,:1,1:]
         species_T_coupling = node_blocks[:,1:,:1]
-        self.species_block_inv = np.linalg.inv(species_block)
-        self.species_block_inv_T_coupling = self.species_block_inv @ species_T_coupling
-        self.J_fac_c[T_idx] -= (self.T_species_coupling @ self.species_block_inv_T_coupling)[:,0,0]
+        species_block_inv = np.linalg.inv(species_block)
+        inv_T_coupling = species_block_inv @ species_T_coupling
+        self.J_fac_c[T_idx] -= (T_species_coupling @ inv_T_coupling)[:,0,0]
+
+        # Store node-last (species, ..., n_rxn_nodes) to match the species residual
+        # layout; einsum over that layout is much faster than batched matmul
+        self.species_block_inv = np.ascontiguousarray(np.moveaxis(species_block_inv, 0, 2))
+        self.T_coupling_inv = np.ascontiguousarray((T_species_coupling @ species_block_inv)[:,0,:].T)
+        self.inv_T_coupling = np.ascontiguousarray(inv_T_coupling[:,:,0].T)
         self.factor_time += time.time() - t_st
 
 
@@ -301,15 +307,15 @@ class eqn_sys:
         t_st = time.time()
         T_idx = self.reac_man.rxn_T_idx
         n_species = self.dof_node - 1
-        residual_species = residual[self.n_tot:].reshape(n_species, -1).T[:,:,None]
-        species_part = self.species_block_inv @ residual_species
+        residual_species = residual[self.n_tot:].reshape(n_species, -1)
+        species_part = np.einsum('ijn,jn->in', self.species_block_inv, residual_species)
         residual_T = residual[:self.n_tot].copy()
-        residual_T[T_idx] -= (self.T_species_coupling @ species_part)[:,0,0]
+        residual_T[T_idx] -= np.einsum('in,in->n', self.T_coupling_inv, residual_species)
 
         tridiag(self.J_fac_l, self.J_fac_c, self.J_fac_u, residual_T,
                 self.dT, self.cp, self.dp, self.n_tot)
-        d_species = species_part[:,:,0] - self.species_block_inv_T_coupling[:,:,0]*self.dT[T_idx,None]
-        l_op_solve = np.concatenate([self.dT, d_species.T.ravel()])
+        d_species = species_part - self.inv_T_coupling*self.dT[T_idx]
+        l_op_solve = np.concatenate([self.dT, d_species.ravel()])
         self.solve_linear_time += time.time() - t_st
         return l_op_solve, 1, True
 

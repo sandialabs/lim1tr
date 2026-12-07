@@ -37,8 +37,9 @@ class rxn_submodel:
         return 0
 
 
+    # No-op factors return a scalar so model_chain skips the array multiply
     def concentration_function(self, species_mat):
-        return np.ones(species_mat.shape[1])
+        return 1.0
 
 
     def concentration_derivative(self, species_mat):
@@ -47,7 +48,7 @@ class rxn_submodel:
 
 
     def evaluate_rate_constant(self, T_arr):
-        return np.ones(T_arr.shape[0])
+        return 1.0
 
 
     evaluate_rate_constant_derivative = reaction_model_base.rxn_model.evaluate_rate_constant_derivative
@@ -128,12 +129,14 @@ class damkohler_limiter_ri(_damkohler_base):
     def concentration_function(self, species_mat):
         # k depends on species, but the rate constant interface only receives T.
         # reaction_system always evaluates this on the same nodes immediately
-        # before the rate constant, so sp_13 is cached here for those calls.
-        self.sp_13 = np.maximum(species_mat[self.sp_ind,:],0)**(1/3)
-        return np.ones(species_mat.shape[1])
+        # before the rate constant, so sp_13 is cached here for those calls
+        # (and T is cached there for concentration_derivative).
+        self.sp_13 = np.cbrt(np.maximum(species_mat[self.sp_ind,:],0))
+        return 1.0
 
 
     def evaluate_rate_constant(self, T_arr):
+        self.T_arr = T_arr
         Da = self.AD*np.exp(-self.EDoR/T_arr)*(self.sp_o_13 - self.sp_13)
         denom = self.sp_13 + Da
         # With no shell and no core left (e.g. zero initial mass), there is no diffusion limit
@@ -148,6 +151,12 @@ class damkohler_limiter_ri(_damkohler_base):
 
 
     def concentration_derivative(self, species_mat):
-        # Unimplemented
+        # Returns d(ln k)/d(species) since model_chain multiplies this by the full k
         dr_ds_part = np.zeros(species_mat.shape)
+        sp = species_mat[self.sp_ind,:]
+        sp_13 = np.cbrt(np.maximum(sp,0))
+        exp_D = self.AD*np.exp(-self.EDoR/self.T_arr)
+        denom = 3*sp*(sp_13 + exp_D*(self.sp_o_13 - sp_13))
+        dr_ds_part[self.sp_ind,:] = np.divide(exp_D*self.sp_o_13, denom,
+            out=np.zeros_like(denom), where=sp > 1e-8)
         return dr_ds_part
