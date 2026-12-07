@@ -136,5 +136,41 @@ class reaction_derivative_tests(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(sub_rxn.evaluate_rate_constant_derivative_part(T))))
 
 
+    def test_damkohler_ri_species_derivative_in_chain(self):
+        names = ['C6Li', 'EC', 'C6']
+        material_info = {
+            'Names': names, 'Molecular Weights': dict(zip(names, [1.0]*3)),
+            'Initial Mass Fraction': {'C6Li': 0.2, 'EC': 0.3, 'C6': 0.5},
+            'rho': 2000.}
+        rxn_info = {
+            'A': 1.0, 'E': 1000.0, 'R': 1.0,
+            'Reactants': {'C6Li': 1}, 'Products': {'C6': 1},
+            'a_edges': 1000.0,
+            'Damkohler ri': {'Species': 'C6Li', 'r_o': 1e-5, 'D': 1e-12, 'E': 500.0, 'A': 10.0}}
+        main_rxn = reaction_models_included.basic_rxn(dict(rxn_info, Orders={'C6Li': 1}), material_info)
+        sub_rxn = reaction_submodels.damkohler_limiter_ri(main_rxn)
+        chain = reaction_model_factory.model_chain([main_rxn, sub_rxn])
+
+        # Partially consumed C6Li, where the Damkohler factor is between 0 and 1
+        T = np.array([450.0, 500.0])
+        species_mat = np.array([[150., 600., 1000.], [30., 600., 1000.]]).T
+
+        def rate(s_mat):
+            conc = chain.concentration_function(s_mat)
+            return chain.evaluate_rate_constant(T)*conc
+
+        rate(species_mat)
+        analytic = chain.evaluate_rate_constant(T)*chain.concentration_derivative(species_mat)
+        fd = np.zeros(species_mat.shape)
+        for s in range(species_mat.shape[0]):
+            du = 1e-6*max(abs(species_mat[s,0]), 1.0)
+            s_p = np.copy(species_mat)
+            s_m = np.copy(species_mat)
+            s_p[s,:] += du
+            s_m[s,:] -= du
+            fd[s,:] = (rate(s_p) - rate(s_m))/(2*du)
+        np.testing.assert_allclose(analytic, fd, rtol=1e-6, atol=1e-12)
+
+
 if __name__ == '__main__':
     unittest.main()

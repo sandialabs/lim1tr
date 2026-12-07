@@ -37,8 +37,12 @@ class basic_rxn(reaction_model_base.rxn_model):
         '''Basic concentration function.
         Product of rho^mu
         '''
-        ordered = species_mat[self.d_s_inds,:]
-        return np.prod(np.power(np.maximum(ordered,0.0), self.orders[self.d_s_inds]), axis=0)
+        conc = np.ones(species_mat.shape[1])
+        for kk in self.d_s_inds:
+            rho = np.maximum(species_mat[kk,:], 0.0)
+            order = self.orders[kk,0]
+            conc *= rho if order == 1 else rho**order
+        return conc
 
 
     def concentration_derivative(self, species_mat):
@@ -111,8 +115,7 @@ class zcrit(reaction_model_base.rxn_model):
     def concentration_function(self, species_mat):
         '''Critical thickness anode model
         '''
-        tau = self.z_c*species_mat[self.name_map['Li2CO3'],:]
-        tau[tau >= self.tau_crit] = self.tau_crit
+        tau = np.minimum(self.z_c*species_mat[self.name_map['Li2CO3'],:], self.tau_crit)
         C6Li = species_mat[self.name_map['C6Li'],:]
         try:
             with np.errstate(over='raise', invalid='raise'):
