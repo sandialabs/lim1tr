@@ -10,6 +10,7 @@
 
 import numpy as np
 import reaction_model_base
+from reaction_model_base import monod, monod_derivative
 
 rxn_model_dictionary_included = {
     'Basic': 'basic_rxn',
@@ -70,9 +71,8 @@ class simple_short(reaction_model_base.rxn_model):
     def concentration_function(self, species_mat):
         conc_func = 1.0
         for reactant in self.reactants:
-            conc_func *= species_mat[self.name_map[reactant],:]/(
-                self.short_lim + species_mat[self.name_map[reactant],:])
-            conc_func *= (species_mat[self.name_map[reactant],:] > self.small_number)
+            r_conc = species_mat[self.name_map[reactant],:]
+            conc_func *= monod(r_conc, self.short_lim)*(r_conc > self.small_number)
         return conc_func
 
 
@@ -80,11 +80,11 @@ class simple_short(reaction_model_base.rxn_model):
         dr_ds_part = np.zeros(species_mat.shape)
         for reactant in self.reactants:
             r_conc = species_mat[self.name_map[reactant],:]
-            dr_dv = self.short_lim/(r_conc + self.short_lim)**2*(r_conc > self.small_number)
+            dr_dv = monod_derivative(r_conc, self.short_lim)*(r_conc > self.small_number)
             for other_reactant in self.reactants:
                 if reactant != other_reactant:
                     v_conc = species_mat[self.name_map[other_reactant],:]
-                    dr_dv *= v_conc/(self.short_lim + v_conc)*(v_conc > self.small_number)
+                    dr_dv *= monod(v_conc, self.short_lim)*(v_conc > self.small_number)
             dr_ds_part[self.name_map[reactant],:] = dr_dv
         return dr_ds_part
 
@@ -159,17 +159,15 @@ class simple_mass_loss(reaction_model_base.rxn_model):
         '''Basic concentration function.
         Product of rho^mu
         '''
-        # return np.ones(species_mat.shape[1])
-        return species_mat[self.sp_ind,:]/(self.sp_50 + species_mat[self.sp_ind,:])
+        return monod(species_mat[self.sp_ind,:], self.sp_50)
 
 
     def concentration_derivative(self, species_mat):
         '''Derivative of basic concentration function
         w.r.t. each species.
         '''
-        # return np.zeros(species_mat.shape)
         dr_ds_part = np.zeros(species_mat.shape)
-        dr_ds_part[self.sp_ind,:] = self.sp_50/(self.sp_50 + species_mat[self.sp_ind,:])**2
+        dr_ds_part[self.sp_ind,:] = monod_derivative(species_mat[self.sp_ind,:], self.sp_50)
         return dr_ds_part
 
 

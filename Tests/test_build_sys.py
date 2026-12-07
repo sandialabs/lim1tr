@@ -22,6 +22,17 @@ import main_fv
 
 
 class build_tests(unittest.TestCase):
+    def test_linear_residual_matches_dense_product(self):
+        grid_man, mat_man = unit_meshes.mesh_one()
+        eqn_sys = equation_sys.eqn_sys(None, None, None, grid_man, False, time_opts_mock)
+        rng = np.random.default_rng(0)
+        n = grid_man.n_tot
+        eqn_sys.LHS_c, eqn_sys.LHS_u, eqn_sys.LHS_l, eqn_sys.RHS = rng.random((4, n))
+        T = rng.random(n)
+        A = np.diag(eqn_sys.LHS_c) + np.diag(eqn_sys.LHS_u[:-1], 1) + np.diag(eqn_sys.LHS_l[1:], -1)
+        np.testing.assert_allclose(eqn_sys.linear_residual(T), A @ T - eqn_sys.RHS, rtol=1e-14)
+
+
     def test_cond_apply(self):
         print('\nTesting conductivity assembly...')
         # Load a simple mesh

@@ -19,7 +19,6 @@ class eqn_sys:
         sol_mode = time_opts['Solution Mode']
         self.n_tot = grid_man.n_tot
         self.dof_node = 1
-        self.dx_arr = grid_man.dx_arr
 
         # Time options
         self.initial_state = time_opts['T Initial']
@@ -178,15 +177,33 @@ class eqn_sys:
 
         # Compute linear contributions to F
         tl_st = time.time()
-        self.F += self.LHS_c*T_state - self.RHS
-        self.F[:-1] += self.LHS_u[:-1]*T_state[1:]
-        self.F[1:] += self.LHS_l[1:]*T_state[:-1]
+        self.F += self.linear_residual(T_state)
         self.cond_F_time += time.time() - tl_st
 
         # Transient contribution
         self.F *= -1*self.mat_man.i_m_arr
 
         self.time_conduction += time.time() - t_st
+
+
+    def linear_residual(self, T):
+        '''Residual of the tridiagonal linear system, LHS*T - RHS.'''
+        F = self.LHS_c*T - self.RHS
+        F[:-1] += self.LHS_u[:-1]*T[1:]
+        F[1:] += self.LHS_l[1:]*T[:-1]
+        return F
+
+
+    def add_linear_to_jacobian(self):
+        self.J_c += self.LHS_c
+        self.J_u += self.LHS_u
+        self.J_l += self.LHS_l
+
+
+    def scale_by_mass(self, *arrays, sign=1.0):
+        factor = sign*self.mat_man.i_m_arr
+        for arr in arrays:
+            arr *= factor
 
 
     def setup_jacobian(self, t, state):
@@ -234,12 +251,8 @@ class eqn_sys:
         # Non-linear BCs
         self.bc_man.apply_nonlinear(self, self.mat_man, t, state[:self.n_tot])
 
-        self.J_c += self.LHS_c
-        self.J_u += self.LHS_u
-        self.J_l += self.LHS_l
-        self.J_c *= -1*self.mat_man.i_m_arr
-        self.J_l *= -1*self.mat_man.i_m_arr
-        self.J_u *= -1*self.mat_man.i_m_arr
+        self.add_linear_to_jacobian()
+        self.scale_by_mass(self.J_c, self.J_l, self.J_u, sign=-1.0)
         self.time_conduction_jac += time.time() - t_st
 
 
@@ -343,13 +356,7 @@ class eqn_sys:
 
         # Apply linear energy terms
         self.apply_energy_eq_operators(t, state)
-        self.LHS_c *= self.mat_man.i_m_arr
-        self.LHS_l *= self.mat_man.i_m_arr
-        self.LHS_u *= self.mat_man.i_m_arr
-        self.RHS *= self.mat_man.i_m_arr
-        self.F = self.LHS_c*state - self.RHS
-        self.F[:-1] += self.LHS_u[:-1]*state[1:]
-        self.F[1:] += self.LHS_l[1:]*state[:-1]
+        self.F = self.linear_residual(state)
 
         # Solve
         tridiag(self.LHS_l, self.LHS_c, self.LHS_u, self.F,
@@ -370,10 +377,7 @@ class eqn_sys:
         # Apply terms that don't depend on the new temperature
         T_state = state[:self.n_tot]
         self.apply_energy_eq_operators(t, T_state)
-        self.LHS_c *= self.mat_man.i_m_arr
-        self.LHS_l *= self.mat_man.i_m_arr
-        self.LHS_u *= self.mat_man.i_m_arr
-        self.RHS *= self.mat_man.i_m_arr
+        self.scale_by_mass(self.LHS_c, self.LHS_l, self.LHS_u, self.RHS)
 
         err = self.err_tol*2
         i = 0
@@ -382,17 +386,10 @@ class eqn_sys:
         while (err > self.err_tol) & (i < self.max_nonlinear_its):
             # Build system for Newton step
             self.bc_man.apply_nonlinear(self, self.mat_man, t, self.T_sol)
-            self.J_c *= self.mat_man.i_m_arr
-            self.F *= self.mat_man.i_m_arr
+            self.scale_by_mass(self.J_c, self.F)
 
-            # Compute linear contributions to F
-            self.F += self.LHS_c*self.T_sol - self.RHS
-            self.F[:-1] += self.LHS_u[:-1]*self.T_sol[1:]
-            self.F[1:] += self.LHS_l[1:]*self.T_sol[:-1]
-
-            self.J_c += self.LHS_c
-            self.J_u += self.LHS_u
-            self.J_l += self.LHS_l
+            self.F += self.linear_residual(self.T_sol)
+            self.add_linear_to_jacobian()
             self.F *= -1
 
             # Solve
@@ -436,7 +433,6 @@ class eqn_sys:
         logging.info(f'- Conduction (s)    : {self.time_conduction_jac:0.3f}')
         if self.reac_man:
             logging.info(f'- Reaction (s)      : {self.time_reaction_jac:0.3f}')
-        if self.reac_man:
             logging.info(f'- Factor (s)        : {self.factor_time:0.3f}')
         logging.info(f'- Calls             : {self.setup_count}')
 

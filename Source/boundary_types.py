@@ -11,6 +11,8 @@
 import numpy as np
 import grid
 
+SIGMA = 5.67e-8  # Stefan-Boltzmann constant (W/m^2/K^4)
+
 
 class bc_base:
     is_linear = True
@@ -41,6 +43,10 @@ class _bc_wrapper(bc_base):
     '''
     def __getattr__(self, attr):
         return getattr(self.bc, attr)
+
+
+    def post_step(self, T_state):
+        self.bc.post_step(T_state)
 
 
     def reset_time(self, t):
@@ -129,7 +135,7 @@ class end_radiation(end_bc):
     is_linear = False
 
     def setup_params(self):
-        self.sigma_eps = 5.67e-8*self.eps
+        self.sigma_eps = SIGMA*self.eps
         self.T_ext_4 = self.T**4
         self.name += '_radiation'
 
@@ -181,7 +187,7 @@ class ext_radiation(ext_bc):
     is_linear = False
 
     def setup_params(self):
-        self.sigma_eps = 5.67e-8*self.eps
+        self.sigma_eps = SIGMA*self.eps
         self.T_ext_4 = self.T**4
         self.C = self.dx_PA_r*self.sigma_eps
         self.name += '_radiation'
@@ -221,14 +227,14 @@ class end_temperature_control(_bc_wrapper):
 
     def post_step(self, T_state):
         # Check the accepted state only, so Newton iterates and rejected steps can't trip the cutoff
-        self.bc.post_step(T_state)
+        super().post_step(T_state)
         if not self.cutoff_trigger and np.mean(T_state[self.cut_nodes]) >= self.T_cutoff:
             self.cutoff_trigger = True
 
 
     def reset_time(self, t):
         self.cutoff_trigger = False
-        self.bc.reset_time(t)
+        super().reset_time(t)
 
 
 class timed_boundary(_bc_wrapper):
@@ -241,16 +247,12 @@ class timed_boundary(_bc_wrapper):
 
     def reset_time(self, t):
         self.time_offset = t
-        self.bc.reset_time(t)
+        super().reset_time(t)
 
 
     def apply(self, eqn_sys, mat_man, t, T_state):
         if self.off_time > t - self.time_offset:
             self.bc.apply(eqn_sys, mat_man, t, T_state)
-
-
-    def post_step(self, T_state):
-        self.bc.post_step(T_state)
 
 
 class temporal_boundary(_bc_wrapper):
@@ -279,10 +281,6 @@ class temporal_boundary(_bc_wrapper):
     def update_params(self, t):
         for i in range(len(self.param_names)):
             setattr(self.bc, self.param_names[i], self.param_functions[i](t))
-
-
-    def post_step(self, T_state):
-        self.bc.post_step(T_state)
 
 
 class ramp_function:

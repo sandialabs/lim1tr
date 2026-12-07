@@ -24,36 +24,33 @@ class data_manager:
         self.rate_dict = {}
         self.n_tot = grid_man.n_tot
         self.mint_list = grid_man.mint_list
-        self.reac_present = False
-        self.dof_name_list = ['Temperature']
         self.reac_man = reac_man
-        if reac_man:
-            self.reac_present = True
-            self.dof_name_list += reac_man.species_name_list
 
 
     def format_data(self, t, q, tr_tracker=None):
         # Format data into nice dictionaries
         self.data_dict['Time'] = t
-        self.data_dict[self.dof_name_list[0]] = q[:,:self.n_tot]
-        if self.reac_present:
-            for i in range(1,len(self.dof_name_list)):
-                self.data_dict[self.dof_name_list[i]] = np.zeros([t.shape[0], self.n_tot])
-                for k in range(self.reac_man.n_cells):
-                    b1, b2 = self.reac_man.cell_bounds[k]
-                    o1 = self.n_tot + self.reac_man.cell_offsets[k] + (i-1)*self.reac_man.n_rxn_nodes
-                    o2 = o1 + b2 - b1
-                    self.data_dict[self.dof_name_list[i]][:,b1:b2] = q[:,o1:o2]
+        self.data_dict['Temperature'] = q[:,:self.n_tot]
+        if self.reac_man:
+            self.unpack_species(q, self.data_dict)
             self.calculate_rates(t, q)
 
-        T_interface = np.zeros([t.shape[0], len(self.mint_list) - 1])
-        for m in range(len(self.mint_list) - 1):
-            tmp_ind = self.mint_list[m]
-            T_interface[:,m] = 0.5*(q[:, tmp_ind] + q[:, tmp_ind + 1])
-        self.data_dict['Interface Temperature'] = T_interface
+        left_ids = np.asarray(self.mint_list[:-1], dtype=int)
+        self.data_dict['Interface Temperature'] = 0.5*(q[:, left_ids] + q[:, left_ids + 1])
 
         if tr_tracker is not None:
             self.data_dict.update(tr_tracker.get_output())
+
+
+    def unpack_species(self, arr, out_dict):
+        '''Maps each species block of a (time, state) array onto the full grid,
+        zero outside the reacting cells.'''
+        n_rxn = self.reac_man.n_rxn_nodes
+        for i, name in enumerate(self.reac_man.species_name_list):
+            start = self.n_tot + i*n_rxn
+            species_arr = np.zeros([arr.shape[0], self.n_tot])
+            species_arr[:, self.reac_man.rxn_T_idx] = arr[:, start:start + n_rxn]
+            out_dict[name] = species_arr
 
 
     def calculate_rates(self, t, q):
@@ -63,17 +60,8 @@ class data_manager:
             RHS_T, RHS_species = self.reac_man.right_hand_side(t[i], q[i])
             dq_dt[i,:] = np.hstack([RHS_T, RHS_species])
 
-        my_dof = self.dof_name_list[0]
-        if 'Temperature' in self.dof_name_list[0]:
-            my_dof = 'HRR'
-        self.rate_dict[my_dof] = dq_dt[:,:self.n_tot]
-        for i in range(1,len(self.dof_name_list)):
-            self.rate_dict[self.dof_name_list[i]] = np.zeros([t.shape[0], self.n_tot])
-            for k in range(self.reac_man.n_cells):
-                b1, b2 = self.reac_man.cell_bounds[k]
-                o1 = self.n_tot + self.reac_man.cell_offsets[k] + (i-1)*self.reac_man.n_rxn_nodes
-                o2 = o1 + b2 - b1
-                self.rate_dict[self.dof_name_list[i]][:,b1:b2] = dq_dt[:,o1:o2]
+        self.rate_dict['HRR'] = dq_dt[:,:self.n_tot]
+        self.unpack_species(dq_dt, self.rate_dict)
 
 
     def write_data(self):

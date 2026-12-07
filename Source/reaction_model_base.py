@@ -11,6 +11,15 @@
 import numpy as np
 
 
+def monod(x, K):
+    '''Saturating limiter x/(K + x).'''
+    return x/(K + x)
+
+
+def monod_derivative(x, K):
+    return K/(K + x)**2
+
+
 class rxn_model:
     def __init__(self, rxn_info, material_info):
         self.rxn_info = rxn_info
@@ -34,13 +43,11 @@ class rxn_model:
         else:
             self.EoR = float(rxn_info['E'])/float(rxn_info['R'])
 
+        # Map from species names to state vector index
+        self.name_map = {name: i for i, name in enumerate(self.species_name_list)}
+
         self.rxn_info['Reactants'] = self.convert_to_mass(self.rxn_info['Reactants'])
         self.rxn_info['Products'] = self.convert_to_mass(self.rxn_info['Products'])
-
-        # Make a map from species names to state vector index
-        self.name_map = {}
-        for i in range(self.n_species):
-            self.name_map[self.species_name_list[i]] = i
 
         self.setup()
 
@@ -49,43 +56,30 @@ class rxn_model:
         return 0.0
 
 
+    def species_index(self, name):
+        if name not in self.name_map:
+            err_str = 'The species {} was not found in the species list in the species block.'.format(name)
+            raise ValueError(err_str)
+        return self.name_map[name]
+
+
     def convert_to_mass(self, my_dict):
         for key, value in my_dict.items():
-            if key not in self.molecular_weights:
-                err_str = 'The species {} was not found in the species list in the species block.'.format(key)
-                raise ValueError(err_str)
+            self.species_index(key)
             my_dict[key] = value*self.molecular_weights[key]
 
         return my_dict
 
 
     def build_species_map(self, info_key):
-        key_list = []
-        val_list = []
-        for key, value in self.rxn_info[info_key].items():
-            try:
-                # print(key, self.species_name_list.index(key))
-                key_list.append(self.species_name_list.index(key))
-                val_list.append(value)
-            except ValueError:
-                err_str = 'The species {} was not found in the species list in the species block.'.format(key)
-                raise ValueError(err_str)
-
-        return key_list, np.asarray(val_list)
+        key_list = [self.species_index(key) for key in self.rxn_info[info_key]]
+        return key_list, np.asarray(list(self.rxn_info[info_key].values()))
 
 
-    def build_reactant_map(self):
-        key_list, val_arr = self.build_species_map('Reactants')
-        val_arr = val_arr/np.sum(val_arr)
-
-        return key_list, val_arr
-
-
-    def build_product_map(self):
-        key_list, val_arr = self.build_species_map('Products')
-        val_arr = val_arr/np.sum(val_arr)
-
-        return key_list, val_arr
+    def build_normalized_map(self, info_key):
+        '''Species indices and values of info_key, scaled to sum to 1.'''
+        key_list, val_arr = self.build_species_map(info_key)
+        return key_list, val_arr/np.sum(val_arr)
 
 
     def evaluate_rate_constant(self, T):

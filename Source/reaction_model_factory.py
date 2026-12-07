@@ -26,11 +26,11 @@ def rxn_model_factory(rxn_info, material_info):
     parent_model = class_(rxn_info, material_info)
 
     # Build reactant map
-    key_list, val_arr = parent_model.build_reactant_map()
+    key_list, val_arr = parent_model.build_normalized_map('Reactants')
     frac_mat_col[key_list] -= val_arr
 
     # Build product map
-    key_list, val_arr = parent_model.build_product_map()
+    key_list, val_arr = parent_model.build_normalized_map('Products')
     frac_mat_col[key_list] += val_arr
 
     # Check for sub-models
@@ -62,16 +62,12 @@ class model_chain:
 
     def concentration_function(self, species_mat):
         conc_func = 1.0
-        i = 0
         for func in self.my_funcs:
             conc_func *= func.concentration_function(species_mat)
-            i += 1
         return conc_func
 
 
     def concentration_derivative(self, species_mat):
-        dr_ds_part = np.zeros(species_mat.shape)
-
         conc_funcs = np.zeros([self.n_funs, species_mat.shape[1]])
         conc_ders = np.zeros([self.n_funs, self.n_species, species_mat.shape[1]])
         for i in range(self.n_funs):
@@ -82,25 +78,19 @@ class model_chain:
         for i in range(self.n_funs):
             conc_prods[i,:] = np.prod(np.delete(conc_funcs, i, axis=0), axis=0)
 
-        for j in range(self.n_species):
-            dr_ds_part[j,:] = np.sum(conc_ders[:,j,:]*conc_prods, axis=0)
-
-        return dr_ds_part
+        # Product rule: sum over functions of d(f_i)/ds times the product of the others
+        return np.einsum('fsn,fn->sn', conc_ders, conc_prods)
 
 
     def evaluate_rate_constant(self, T_arr):
         my_k = 1.0
-        i = 0
         for func in self.my_funcs:
             my_k *= func.evaluate_rate_constant(T_arr)
-            i += 1
         return my_k
 
 
     def evaluate_rate_constant_derivative(self, T_arr, my_k):
         my_k_dT = 0.0
-        i = 0
         for func in self.my_funcs:
             my_k_dT += func.evaluate_rate_constant_derivative_part(T_arr)
-            i += 1
         return my_k*my_k_dT

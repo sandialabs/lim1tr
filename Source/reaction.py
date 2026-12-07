@@ -19,11 +19,8 @@ from reaction_model_factory import rxn_model_factory
 class reaction_manager:
     def __init__(self, grid_man, other_opts):
         self.species_density = {}
-        self.species_rate = {}
         self.n_tot = grid_man.n_tot
-        self.mat_nodes = grid_man.mat_nodes
         self.first_node_list = grid_man.first_node_list
-        self.cross_area = other_opts['Y Dimension']*other_opts['Z Dimension']
         self.mass_loss = False
 
         # Set DSC Mode
@@ -66,10 +63,6 @@ class reaction_manager:
         my_mat = mat_man.get_material(spec_dict['Material Name'])
         rho = my_mat.rho
 
-        # Arrays for hrr and temperature rate
-        self.heat_release_rate = np.zeros(self.n_tot)
-        self.temperature_rate = np.zeros(self.n_tot)
-
         # Dictionary for parsed material info
         self.material_info = {}
         self.material_info['Names'] = self.species_name_list
@@ -79,14 +72,14 @@ class reaction_manager:
 
         # Get number of cells and set up node key
         self.n_cells = 0
-        self.first_node_list = self.first_node_list + [self.n_tot]
+        layer_edges = self.first_node_list + [self.n_tot]
         self.cell_bounds = []
         self.cell_offsets = []
         self.n_rxn_nodes = 0
         for k in range(len(mat_man.layer_names)):
             if self.mat_name == mat_man.layer_names[k]:
                 self.n_cells += 1
-                b1, b2 = self.first_node_list[k], self.first_node_list[k+1]
+                b1, b2 = layer_edges[k], layer_edges[k+1]
                 self.cell_bounds.append((b1, b2))
                 self.cell_offsets.append(self.n_rxn_nodes)
                 self.n_rxn_nodes += b2 - b1
@@ -99,7 +92,6 @@ class reaction_manager:
         for i in range(self.n_species):
             name = self.species_name_list[i]
             species_density = np.full(self.n_rxn_nodes, spec_dict['Initial Mass Fraction'][i]*rho)
-            self.species_rate[name] = np.zeros(self.n_rxn_nodes)
             self.species_density[name] = species_density
             self.initial_density[i*self.n_rxn_nodes:(i+1)*self.n_rxn_nodes] = species_density
 
