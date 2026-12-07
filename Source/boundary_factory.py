@@ -61,7 +61,11 @@ def factory(location, params, dx_arr, PA_r, mint_list, L_y=None, L_z=None, x_nod
     # Check for incompatible BC combinations
     check_boundary_compatibility(bc_types, location)
 
-    if location not in ('Left', 'Right', 'External'):
+    if location in ('Left', 'Right'):
+        boundaries, required_params = end_boundaries, end_params
+    elif location == 'External':
+        boundaries, required_params = ext_boundaries, ext_params
+    else:
         raise ValueError(f'Unrecognized boundary location {location}; must be Left, Right, or External.')
 
     # Create individual BC objects
@@ -74,22 +78,16 @@ def factory(location, params, dx_arr, PA_r, mint_list, L_y=None, L_z=None, x_nod
             if 'Deactivation Time' in param_dict:
                 raise ValueError(f'{location} boundary cannot have both Temperature Control and Deactivation Time.')
 
-        if location == 'Left' or location == 'Right':
-            boundaries = end_boundaries
-            required_params = end_params
-            check_boundary_type(bc_type, boundaries, location)
-            class_ = boundaries[bc_type]
-            parent_bc = class_(dx_arr, location)
-        elif location == 'External':
-            boundaries = ext_boundaries
-            required_params = ext_params
-            check_boundary_type(bc_type, boundaries, location)
-            class_ = boundaries[bc_type]
+        check_boundary_type(bc_type, boundaries, location)
+        class_ = boundaries[bc_type]
+        if location == 'External':
             if param_dict.get('Faces'):
                 bc_PA_r = compute_face_PA_r(param_dict['Faces'], L_y, L_z)
             else:
                 bc_PA_r = PA_r
             parent_bc = class_(dx_arr, bc_PA_r)
+        else:
+            parent_bc = class_(dx_arr, location)
 
         temporal_functions = {}
         for param in required_params[bc_type]:

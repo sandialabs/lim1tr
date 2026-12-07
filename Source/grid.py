@@ -74,22 +74,13 @@ class grid_manager:
             # Save node number on the left of each interface (includes right domain bc)
             self.mint_list.append(self.n_tot - 1)
 
-        # Split internal CV faces in to material interfaces and internal faces
-        self.interface_ids = [self.first_node_list[i]-1 for i in range(1,len(self.first_node_list))]
-        self.internal_ids = [i for i in range(self.n_tot - 1)]
-        for item in self.interface_ids:
-            self.internal_ids.remove(item)
+        # CV faces between material layers
+        self.interface_ids = self.mint_list[:-1]
 
         # Recast list of material types as an array
         self.mat_nodes = np.asarray(mat_nodes)
 
-        # Build dx array at each node
-        self.dx_arr = np.zeros(self.n_tot)
-        m = 0
-        for i in range(self.n_tot):
-            self.dx_arr[i] = dx_list[m]
-            if i == self.mint_list[m]:
-                m += 1
+        self.dx_arr = np.repeat(dx_list, nodes_per_layer)
 
         # Build node locations
         self.x_node = np.zeros(self.n_tot)

@@ -40,7 +40,8 @@ class material_manager:
         self.k_arr = np.zeros(self.n_tot - 1)
 
         self.interface_ids = grid_man.interface_ids
-        self.internal_ids = grid_man.internal_ids
+        self.first_node_list = grid_man.first_node_list
+        self.mint_list = grid_man.mint_list
 
 
     def add_material(self, fv_mat, m_name):
@@ -72,21 +73,15 @@ class material_manager:
     def eval_props(self):
         '''Evaluate properties at nodes and interfaces
         '''
-        # Evaluate nodal properties
-        for i in range(self.n_tot):
-            # Evaluate rho
-            self.rho_arr[i] = self.get_material(self.mat_nodes[i]).eval_rho()
-
-            # Evaluate cp
-            self.cp_arr[i] = self.get_material(self.mat_nodes[i]).eval_cp()
+        # Nodal properties and faces inside each layer (last_node is the layer's last node)
+        for first_node, last_node in zip(self.first_node_list, self.mint_list):
+            layer_mat = self.get_material(self.mat_nodes[first_node])
+            self.rho_arr[first_node:last_node+1] = layer_mat.eval_rho()
+            self.cp_arr[first_node:last_node+1] = layer_mat.eval_cp()
+            self.k_arr[first_node:last_node] = layer_mat.eval_k()
 
         # Evaluate the mass matrix terms
         self.update_rho_arrays()
-
-        # Evaluate interface properties
-        # Internal interfaces
-        for i in self.internal_ids:
-            self.k_arr[i] = self.get_material(self.mat_nodes[i]).eval_k()
 
         # Material interfaces
         m = 0
@@ -142,7 +137,3 @@ class fv_material:
 
     def eval_k(self):
         return self.k
-
-
-    def calc_alpha(self):
-        self.alpha = self.k/(self.rho*self.cp)

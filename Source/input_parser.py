@@ -250,7 +250,6 @@ class input_parser:
             fv_mat.set_rho(mat_dict[a_mat]['rho'])
             fv_mat.set_cp(mat_dict[a_mat]['cp'])
             fv_mat.set_k(mat_dict[a_mat]['k'])
-            fv_mat.calc_alpha()
 
             # Add material to material manager
             mat_man.add_material(fv_mat, a_mat)
@@ -286,44 +285,21 @@ class input_parser:
         else:
             time_dict['Solution Mode'] = 'Transient'
 
-        # Set max steps if not provided
-        if 'Max Steps' not in time_dict.keys():
-            time_dict['Max Steps'] = int(1e7)
-        else:
-            time_dict['Max Steps'] = int(float(time_dict['Max Steps']))
-
-        # Set time stepper target error if not provided
-        if 'Target Error' not in time_dict.keys():
-            time_dict['Target Error'] = 1e-7
-        else:
-            time_dict['Target Error'] = float(time_dict['Target Error'])
-
-        # Weighted residual tolerance of each Newton solve (Spitfire's default if not provided)
-        if 'Newton Tolerance' not in time_dict.keys():
-            time_dict['Newton Tolerance'] = 1e-12
-        else:
-            time_dict['Newton Tolerance'] = float(time_dict['Newton Tolerance'])
-
-        # Set Jacobian lag if not provided
-        if 'Maximum Steps Per Jacobian' not in time_dict.keys():
-            time_dict['Maximum Steps Per Jacobian'] = 20
-        else:
-            time_dict['Maximum Steps Per Jacobian'] = int(time_dict['Maximum Steps Per Jacobian'])
-
-        # Set output frequency if not provided
-        if 'Output Frequency' not in time_dict.keys():
-            time_dict['Output Frequency'] = 1
-
-        # Set print progress if not provided
-        if 'Print Progress' not in time_dict.keys():
-            time_dict['Print Progress'] = 1
-
-        # Set TR threshold if not provided
-        # Units K/s
-        if 'TR T Rate Threshold' not in time_dict.keys():
-            time_dict['TR T Rate Threshold'] = 100.0
-        else:
-            time_dict['TR T Rate Threshold'] = float(time_dict['TR T Rate Threshold'])
+        # Optional settings: (key, default, conversion applied to user values)
+        optional_settings = [
+            ('Max Steps', int(1e7), lambda v: int(float(v))),
+            ('Target Error', 1e-7, float),
+            ('Newton Tolerance', 1e-12, float),  # Spitfire's default
+            ('Maximum Steps Per Jacobian', 20, int),
+            ('Output Frequency', 1, None),
+            ('Print Progress', 1, None),
+            ('TR T Rate Threshold', 100.0, float),  # K/s
+        ]
+        for key, default, convert in optional_settings:
+            if key not in time_dict:
+                time_dict[key] = default
+            elif convert is not None:
+                time_dict[key] = convert(time_dict[key])
 
         # Set initial temperature
         if type(time_dict['T Initial']) is list:

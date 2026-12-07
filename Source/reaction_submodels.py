@@ -9,6 +9,8 @@
 ########################################################################################
 
 import numpy as np
+import reaction_model_base
+from reaction_model_base import monod, monod_derivative
 
 
 reaction_submodel_dictionary = {
@@ -48,8 +50,7 @@ class rxn_submodel:
         return np.ones(T_arr.shape[0])
 
 
-    def evaluate_rate_constant_derivative(self, T_arr, my_k):
-        return my_k*self.evaluate_rate_constant_derivative_part(T_arr)
+    evaluate_rate_constant_derivative = reaction_model_base.rxn_model.evaluate_rate_constant_derivative
 
 
     def evaluate_rate_constant_derivative_part(self, T_arr):
@@ -64,38 +65,40 @@ class electrolyte_limiter(rxn_submodel):
 
 
     def concentration_function(self, species_mat):
-        return species_mat[self.sp_ind,:]/(self.sp_50 + species_mat[self.sp_ind,:])
+        return monod(species_mat[self.sp_ind,:], self.sp_50)
 
 
     def concentration_derivative(self, species_mat):
         dr_ds_part = np.zeros(species_mat.shape)
-        dr_ds_part[self.sp_ind,:] = self.sp_50/(self.sp_50 + species_mat[self.sp_ind,:])**2
+        dr_ds_part[self.sp_ind,:] = monod_derivative(species_mat[self.sp_ind,:], self.sp_50)
         return dr_ds_part
 
 
-class damkohler_limiter(rxn_submodel):
-    def setup(self):
-        dam_info = self.rxn_info['Damkohler']
+class _damkohler_base(rxn_submodel):
+    def damkohler_setup(self, dam_info):
+        '''Shared Damkohler inputs. Sets EDoR and returns the edge area,
+        solid particle density, and diffusion coefficient term.'''
         T_ref_d = 25. + 273.15
-        r_i = dam_info['r_i']
-        r_o = dam_info['r_o']
         if 'a_edges' not in self.rxn_info.keys():
             err_str = 'Edge area not found for Damkohler model.'
             raise ValueError(err_str)
-        else:
-            a_edges = self.rxn_info['a_edges']
+        a_edges = self.rxn_info['a_edges']
+        rho_s = dam_info['rho'] if 'rho' in dam_info.keys() else self.material_info['rho']
+        A_D_part = dam_info['D']*np.exp(dam_info['E']/(self.rxn_info['R']*T_ref_d))
+        self.EDoR = (float(self.rxn_info['E']) - float(dam_info['E']))/float(self.rxn_info['R'])
+        return a_edges, rho_s, A_D_part
 
-        # Check for solid particle density
-        if 'rho' in dam_info.keys():
-            rho_s = dam_info['rho']
-        else:
-            rho_s = self.material_info['rho']
+
+class damkohler_limiter(_damkohler_base):
+    def setup(self):
+        dam_info = self.rxn_info['Damkohler']
+        a_edges, rho_s, A_D_part = self.damkohler_setup(dam_info)
 
         # Combine rate constant and diffusion coefficient to form the Damkohler number
+        r_i = dam_info['r_i']
+        r_o = dam_info['r_o']
         C_D = (r_o - r_i)*r_o/(r_i*a_edges*rho_s)
-        A_D_part = dam_info['D']*np.exp(dam_info['E']/(self.rxn_info['R']*T_ref_d))
         self.AD = C_D*float(dam_info['A'])/A_D_part
-        self.EDoR = (float(self.rxn_info['E']) - float(dam_info['E']))/float(self.rxn_info['R'])
 
 
     def evaluate_rate_constant(self, T_arr):
@@ -107,16 +110,10 @@ class damkohler_limiter(rxn_submodel):
         return (-1*self.EDoR/T_arr**2)*Da/(1 + Da)
 
 
-class damkohler_limiter_ri(rxn_submodel):
+class damkohler_limiter_ri(_damkohler_base):
     def setup(self):
         dam_info = self.rxn_info['Damkohler ri']
-        T_ref_d = 25. + 273.15
-        r_o = dam_info['r_o']
-        if 'a_edges' not in self.rxn_info.keys():
-            err_str = 'Edge area not found for Damkohler model.'
-            raise ValueError(err_str)
-        else:
-            a_edges = self.rxn_info['a_edges']
+        a_edges, rho_s, A_D_part = self.damkohler_setup(dam_info)
 
         self.species_name = dam_info['Species']
         self.sp_ind = self.name_map[self.species_name]
@@ -124,16 +121,8 @@ class damkohler_limiter_ri(rxn_submodel):
         self.sp_o_13 = sp_o**(1/3)
         self.sp_13 = sp_o**(1/3)
 
-        # Check for solid particle density
-        if 'rho' in dam_info.keys():
-            rho_s = dam_info['rho']
-        else:
-            rho_s = self.material_info['rho']
-
         # Combine rate constant and diffusion coefficient to form the Damkohler number
-        A_D_part = dam_info['D']*np.exp(dam_info['E']/(self.rxn_info['R']*T_ref_d))
-        self.AD = r_o*float(dam_info['A'])/(a_edges*rho_s*A_D_part)
-        self.EDoR = (float(self.rxn_info['E']) - float(dam_info['E']))/float(self.rxn_info['R'])
+        self.AD = dam_info['r_o']*float(dam_info['A'])/(a_edges*rho_s*A_D_part)
 
 
     def concentration_function(self, species_mat):
